@@ -2125,7 +2125,73 @@ export function bootApp(): void {
     renderTray();
   }
 
+  let trayDrag: { id: number; startX: number; startScroll: number; moved: boolean } | null = null;
+  let traySuppressClick = false;
+
+  tray.addEventListener('pointerdown', (event) => {
+    if (event.pointerType !== 'mouse' || event.button !== 0) return;
+    if (tray.scrollWidth <= tray.clientWidth) return;
+    trayDrag = {
+      id: event.pointerId,
+      startX: event.clientX,
+      startScroll: tray.scrollLeft,
+      moved: false,
+    };
+  });
+
+  tray.addEventListener('pointermove', (event) => {
+    if (!trayDrag || trayDrag.id !== event.pointerId) return;
+    const dx = event.clientX - trayDrag.startX;
+    if (!trayDrag.moved) {
+      if (Math.abs(dx) < 5) return;
+      trayDrag.moved = true;
+      tray.classList.add('dragging');
+      try {
+        tray.setPointerCapture(event.pointerId);
+      } catch {}
+    }
+    tray.scrollLeft = trayDrag.startScroll - dx;
+  });
+
+  const endTrayDrag = (event: PointerEvent): void => {
+    if (!trayDrag || trayDrag.id !== event.pointerId) return;
+    const moved = trayDrag.moved;
+    trayDrag = null;
+    tray.classList.remove('dragging');
+    if (tray.hasPointerCapture(event.pointerId)) {
+      try {
+        tray.releasePointerCapture(event.pointerId);
+      } catch {}
+    }
+    if (moved) {
+      traySuppressClick = true;
+      window.setTimeout(() => {
+        traySuppressClick = false;
+      }, 0);
+    }
+  };
+  tray.addEventListener('pointerup', endTrayDrag);
+  tray.addEventListener('pointercancel', endTrayDrag);
+  tray.addEventListener('lostpointercapture', endTrayDrag);
+
+  tray.addEventListener(
+    'wheel',
+    (event) => {
+      if (tray.scrollWidth <= tray.clientWidth) return;
+      if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+        tray.scrollLeft += event.deltaY;
+        event.preventDefault();
+      }
+    },
+    { passive: false },
+  );
+
   tray.addEventListener('click', (event) => {
+    if (traySuppressClick) {
+      traySuppressClick = false;
+      event.preventDefault();
+      return;
+    }
     const item = (event.target as Element | null)?.closest<HTMLElement>('[data-pack]');
     if (!item || swapping || opening || grip || progress > 0) return;
     const key = item.dataset.pack!;
