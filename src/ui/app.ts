@@ -10,6 +10,7 @@ import type {
 } from '../types';
 import {
   ABILITIES,
+  ATTRIBUTES,
   historicalById,
   identityOf,
   lifespanPlacement,
@@ -209,22 +210,244 @@ export function bootApp(): void {
   let viewed: PersonSnapshot | null = null;
   let resultSource: ResultSource = 'home';
   let opening = false;
+  type BinderSortKey = 'score' | 'life' | `attr:${number}`;
+  interface BinderCardStats {
+    tier: number;
+    score: number;
+    x: number;
+    life: number;
+    attrScores: number[];
+    attrRanks: number[];
+    tagRanks: Map<number, { rank: number; tier: number }>;
+  }
+
   let binderFilter = false;
   let binderTier: number | null = null;
+  let binderSort: BinderSortKey | null = null;
+  let binderTalents: number[] = [];
+  let binderTalentSort: number | null = null;
   let binderPage = 0;
   let returnFocus: Element | null = null;
   const BINDER_PAGE = 20;
 
   const tierFilter = byId('tierFilter');
-  const tierOfKey = new Map<string, number>();
+  const statFilter = byId('statFilter');
+  const talentSearch = byId('talentSearch');
+  const talentSearchInput = byId<HTMLInputElement>('talentSearchInput');
+  const talentSuggest = byId('talentSuggest');
+  const talentChips = byId('talentChips');
+  let talentSuggestItems: number[] = [];
+  let talentSuggestIndex = 0;
+  const statsOfKey = new Map<string, BinderCardStats>();
   tierFilter.innerHTML = RARITIES.map(
     (rarity, tier) =>
       `<button type="button" class="rarity ${rarity.key}" data-tier="${tier}" aria-pressed="false">${rarity.key}</button>`,
   ).join('');
 
+  const BINDER_SORT_OPTIONS: { key: BinderSortKey; label: string }[] = [
+    { key: 'score', label: '总分' },
+    ...ATTRIBUTES.map((attr, idx) => ({ key: `attr:${idx}` as BinderSortKey, label: attr.name })),
+    { key: 'life', label: '寿命' },
+  ];
+  statFilter.innerHTML = BINDER_SORT_OPTIONS.map(
+    (opt) =>
+      `<button type="button" class="stat-chip" data-sort="${opt.key}" aria-pressed="false">${opt.label}</button>`,
+  ).join('');
+
+  function keyStats(key: string): BinderCardStats {
+    let cached = statsOfKey.get(key);
+    if (!cached) {
+      const p = loadCollectedPerson(key);
+      const tagRanks = new Map<number, { rank: number; tier: number }>();
+      for (const tag of p.tags) {
+        const prev = tagRanks.get(tag.i);
+        if (!prev || tag.rank < prev.rank) {
+          tagRanks.set(tag.i, { rank: tag.rank, tier: tag.tier });
+        }
+      }
+      cached = {
+        tier: p.tier,
+        score: p.score,
+        x: p.x,
+        life: p.life ?? -1,
+        attrScores: p.attributes.map((a) => a.score),
+        attrRanks: p.attributes.map((a) => a.rank),
+        tagRanks,
+      };
+      statsOfKey.set(key, cached);
+    }
+    return cached;
+  }
+
   function keyTier(key: string): number {
-    if (!tierOfKey.has(key)) tierOfKey.set(key, loadCollectedPerson(key).tier);
-    return tierOfKey.get(key)!;
+    return keyStats(key).tier;
+  }
+
+  function binderScopedKeys(): string[] {
+    const favored = binderFilter ? new Set(save.favorites) : null;
+    let keys = favored ? save.keys.filter((key) => favored.has(key)) : save.keys;
+    if (binderTier !== null) keys = keys.filter((key) => keyTier(key) === binderTier);
+    if (binderTalents.length) {
+      keys = keys.filter((key) => {
+        const tags = keyStats(key).tagRanks;
+        return binderTalents.every((idx) => tags.has(idx));
+      });
+    }
+    return keys;
+  }
+
+  function fuzzyTalentScore(name: string, query: string): number {
+    const target = name.toLowerCase();
+    if (target === query) return 4;
+    if (target.startsWith(query)) return 3;
+    if (target.includes(query)) return 2;
+    let qi = 0;
+    for (let i = 0; i < target.length && qi < query.length; i++) {
+      if (target[i] === query[qi]) qi++;
+    }
+    return qi === query.length ? 1 : 0;
+  }
+
+  function closeTalentSuggest(): void {
+    talentSuggest.hidden = true;
+    talentSuggest.replaceChildren();
+    talentSuggestItems = [];
+    talentSuggestIndex = 0;
+    talentSearchInput.setAttribute('aria-expanded', 'false');
+  }
+
+  function updateTalentSuggestHighlight(): void {
+    talentSuggest.querySelectorAll<HTMLButtonElement>('.talent-suggest-item').forEach((btn, i) => {
+      btn.classList.toggle('active', i === talentSuggestIndex);
+    });
+  }
+
+  function renderTalentSuggestions(): void {
+    const raw = talentSearchInput.value.trim().toLowerCase();
+    if (!raw) {
+      closeTalentSuggest();
+      return;
+    }
+    const scopeKeys = binderScopedKeys();
+    const counts = new Map<number, number>();
+    for (const key of scopeKeys) {
+      for (const idx of keyStats(key).tagRanks.keys()) {
+        counts.set(idx, (counts.get(idx) ?? 0) + 1);
+      }
+    }
+    const selected = new Set(binderTalents);
+    const matches: { idx: number; score: number; count: number }[] = [];
+    for (let i = 0; i < ABILITIES.length; i++) {
+      if (selected.has(i)) continue;
+      const ability = ABILITIES[i]!;
+      const score = Math.max(
+        fuzzyTalentScore(ability.name, raw),
+        fuzzyTalentScore(tr(ability.name), raw),
+      );
+      if (score > 0) {
+        matches.push({ idx: i, score, count: counts.get(i) ?? 0 });
+      }
+    }
+    matches.sort(
+      (a, b) =>
+        Number(b.count > 0) - Number(a.count > 0) ||
+        b.score - a.score ||
+        b.count - a.count ||
+        a.idx - b.idx,
+    );
+    const top = matches.slice(0, 20);
+    talentSuggestItems = top.map((m) => m.idx);
+    talentSuggestIndex = 0;
+    if (!top.length) {
+      talentSuggest.innerHTML = '<div class="talent-suggest-empty">无匹配天赋</div>';
+    } else {
+      talentSuggest.innerHTML = top
+        .map(
+          (m, i) =>
+            `<button type="button" class="talent-suggest-item${i === 0 ? ' active' : ''}" role="option" data-talent-pick="${m.idx}"><span>${safe(ABILITIES[m.idx]!.name)}</span><span class="talent-suggest-count">${m.count}</span></button>`,
+        )
+        .join('');
+    }
+    talentSuggest.hidden = false;
+    talentSearchInput.setAttribute('aria-expanded', 'true');
+  }
+
+  function selectBinderTalent(idx: number): void {
+    if (!ABILITIES[idx]) return;
+    if (!binderTalents.includes(idx)) binderTalents.push(idx);
+    binderTalentSort = idx;
+    binderSort = null;
+    binderPage = 0;
+    talentSearchInput.value = '';
+    closeTalentSuggest();
+    sfx('tick');
+    renderBinder();
+  }
+
+  function removeBinderTalent(idx: number): void {
+    binderTalents = binderTalents.filter((t) => t !== idx);
+    if (binderTalentSort === idx) {
+      binderTalentSort = binderTalents.length ? binderTalents[binderTalents.length - 1]! : null;
+    }
+    binderPage = 0;
+    sfx('tick');
+    renderBinder();
+  }
+
+  function renderTalentChips(): void {
+    talentChips.hidden = binderTalents.length === 0;
+    if (!binderTalents.length) {
+      talentChips.replaceChildren();
+      return;
+    }
+    talentChips.innerHTML = binderTalents
+      .map((idx) => {
+        const name = safe(ABILITIES[idx]!.name);
+        const sorting = binderTalentSort === idx && binderSort === null;
+        return `<span class="talent-chip${sorting ? ' sorting' : ''}"><button type="button" class="talent-chip-label" data-talent-sort="${idx}" aria-pressed="${sorting}">${name}</button><button type="button" class="talent-chip-remove" data-talent-remove="${idx}" aria-label="移除天赋 ${name}">×</button></span>`;
+      })
+      .join('');
+  }
+
+  function compareBinderKeys(a: string, b: string, sort: BinderSortKey): number {
+    const sa = keyStats(a);
+    const sb = keyStats(b);
+    if (sort === 'score') {
+      return sb.score - sa.score || sb.x - sa.x;
+    }
+    if (sort === 'life') {
+      return sb.life - sa.life;
+    }
+    const idx = Number(sort.slice(5));
+    const scoreDiff = (sb.attrScores[idx] ?? 0) - (sa.attrScores[idx] ?? 0);
+    if (scoreDiff !== 0) return scoreDiff;
+    return (sa.attrRanks[idx] ?? Infinity) - (sb.attrRanks[idx] ?? Infinity);
+  }
+
+  function compareBinderByTalent(a: string, b: string, talentIdx: number): number {
+    const ra = keyStats(a).tagRanks.get(talentIdx)?.rank ?? Infinity;
+    const rb = keyStats(b).tagRanks.get(talentIdx)?.rank ?? Infinity;
+    return ra - rb;
+  }
+
+  function formatBinderSortValue(p: PersonSnapshot, sort: BinderSortKey): string {
+    if (sort === 'score') return `总分 ${p.score}`;
+    if (sort === 'life') {
+      if (p.life === null) return '寿命 未详';
+      const ageText = p.life >= 12 ? `${Math.floor(p.life / 12)}岁` : `${p.life}个月`;
+      return `寿命 ${ageText}`;
+    }
+    const idx = Number(sort.slice(5));
+    const attr = p.attributes[idx];
+    return attr ? `${attr.name} ${attr.score}` : '';
+  }
+
+  function formatBinderTalentValue(p: PersonSnapshot, talentIdx: number): string {
+    const ability = ABILITIES[talentIdx];
+    const tag = p.tags.find((t) => t.i === talentIdx);
+    if (!ability || !tag) return '';
+    const grade = RARITIES[tag.tier]?.key ?? '';
+    return `${grade ? `${grade} ` : ''}${ability.name} #${number(tag.rank)}`;
   }
 
   const savedPending = (): PersonSnapshot | null =>
@@ -233,6 +456,10 @@ export function bootApp(): void {
   let pending: PersonSnapshot | null = savedPending();
   let revealQueue: PersonSnapshot[] = [];
   let revealTotal = 1;
+  let openAllPending = false;
+  const openAllButton = byId<HTMLButtonElement>('openAllButton');
+  const isBasePack = (key: string = save.currentPack): boolean =>
+    String(key).split(':')[0] === 'base';
   let progress = 0;
   let tearFrame = 0;
   const dragThreshold = 6;
@@ -868,8 +1095,19 @@ export function bootApp(): void {
   pouch.addEventListener('pointercancel', endGrip);
   pouch.addEventListener('lostpointercapture', endGrip);
 
+  openAllButton.addEventListener('click', () => {
+    if (opening || swapping || grip || chestBusy || dialog.open || screen !== 'home') return;
+    if (!isBasePack(save.currentPack) || shownCount(save.currentPack) <= 1) return;
+    dismissGuide();
+    cancelTearFrame();
+    openAllPending = true;
+    createPending();
+    animateTear();
+  });
+
   function prepareNext(): void {
     if (opening) return;
+    openAllPending = false;
     endCeremony();
     revealQueue = [];
     renderCardStack(0);
@@ -889,6 +1127,7 @@ export function bootApp(): void {
   function recoverPackInput(): void {
     cancelTearFrame();
     opening = false;
+    openAllPending = false;
     clickBlocked = false;
     if (grip) {
       try {
@@ -908,6 +1147,8 @@ export function bootApp(): void {
   }
 
   function finishPack(): void {
+    const openAll = openAllPending;
+    openAllPending = false;
     if (opening || progress < 1 || !pending || !hasPack()) return;
     opening = true;
     pouch.setAttribute('aria-busy', 'true');
@@ -915,6 +1156,11 @@ export function bootApp(): void {
     revealQueue = [];
     const packKey = save.pending?.pack ?? save.currentPack;
     const total = packCards(packKey);
+    const ownedCount = save.packs[packKey] ?? 0;
+    const packsToOpen =
+      openAll && isBasePack(packKey) && ownedCount > 1
+        ? Math.min(ownedCount, Math.max(1, shownCount(packKey)))
+        : 1;
     const pityProgress = packPityProgress();
     const rest = save.pending?.rest;
     const collect = (who: PersonSnapshot, queue: string[]) => {
@@ -932,12 +1178,14 @@ export function bootApp(): void {
     }
     save.draws++;
     trophyDay();
+    const firstPackPeople: PersonSnapshot[] = [person];
     collect(person, save.pending?.queue ?? save.drama.queue);
     if (rest) {
       for (const c of rest) {
         const who = applyWish(loadPerson(c.key), c.wishId);
         collect(who, c.queue);
         revealQueue.push(who);
+        firstPackPeople.push(who);
       }
     } else {
       for (let n = 1; n < total; n++) {
@@ -945,12 +1193,28 @@ export function bootApp(): void {
         const who = availableWish(next.person, new Set(save.wishHistory));
         collect(who, next.queue);
         revealQueue.push(who);
+        firstPackPeople.push(who);
       }
     }
-    revealTotal = total;
+    trophyOnPack(packKey, firstPackPeople);
+    pityAfterPack(firstPackPeople);
+    for (let packIndex = 1; packIndex < packsToOpen; packIndex++) {
+      save.draws++;
+      const packPeople: PersonSnapshot[] = [];
+      for (let n = 0; n < total; n++) {
+        const next = drawFromPack(packKey, save.drama, pityProgress.lv);
+        const who = availableWish(next.person, new Set(save.wishHistory));
+        collect(who, next.queue);
+        revealQueue.push(who);
+        packPeople.push(who);
+      }
+      trophyOnPack(packKey, packPeople);
+      pityAfterPack(packPeople);
+    }
+    revealTotal = 1 + revealQueue.length;
     if (save.packs[packKey]) {
-      save.packs[packKey]--;
-      if (!save.packs[packKey]) {
+      save.packs[packKey] -= packsToOpen;
+      if (save.packs[packKey] <= 0) {
         delete save.packs[packKey];
         save.currentPack = ownedPacks()[0] ?? 'base:1';
       }
@@ -958,8 +1222,6 @@ export function bootApp(): void {
     save.pending = null;
     {
       const people = [person, ...revealQueue];
-      trophyOnPack(packKey, people);
-      pityAfterPack(people);
       addCharge(people.map((p) => p.tier));
     }
     storeSave();
@@ -1005,12 +1267,16 @@ export function bootApp(): void {
   function renderBinder(): void {
     const list = byId('binderList');
     const favored = new Set(save.favorites);
-    let keys = binderFilter ? save.keys.filter((key) => favored.has(key)) : save.keys;
-    if (binderTier !== null) keys = keys.filter((key) => keyTier(key) === binderTier);
+    const keys = binderScopedKeys();
     tierFilter.classList.toggle('active', binderTier !== null);
     tierFilter.querySelectorAll<HTMLButtonElement>('button').forEach((button) =>
       button.setAttribute('aria-pressed', String(Number(button.dataset.tier) === binderTier)),
     );
+    statFilter.classList.toggle('active', binderSort !== null);
+    statFilter.querySelectorAll<HTMLButtonElement>('button').forEach((button) =>
+      button.setAttribute('aria-pressed', String(button.dataset.sort === binderSort)),
+    );
+    renderTalentChips();
     byId('allTab').setAttribute('aria-pressed', String(!binderFilter));
     byId('favoritesTab').setAttribute('aria-pressed', String(binderFilter));
     updateBinderCount();
@@ -1023,20 +1289,38 @@ export function bootApp(): void {
       list.innerHTML = `<p class="empty">${binderFilter ? '暂无收藏' : '暂无卡片'}</p>`;
       return;
     }
-    const end = keys.length - binderPage * BINDER_PAGE;
-    const people = keys
-      .slice(Math.max(0, end - BINDER_PAGE), end)
-      .reverse()
-      .map(loadCollectedPerson);
+    let pageKeys: string[];
+    if (binderSort !== null) {
+      const sort = binderSort;
+      const sorted = keys.slice().reverse().sort((a, b) => compareBinderKeys(a, b, sort));
+      const start = binderPage * BINDER_PAGE;
+      pageKeys = sorted.slice(start, start + BINDER_PAGE);
+    } else if (binderTalentSort !== null) {
+      const talentIdx = binderTalentSort;
+      const sorted = keys.slice().reverse().sort((a, b) => compareBinderByTalent(a, b, talentIdx));
+      const start = binderPage * BINDER_PAGE;
+      pageKeys = sorted.slice(start, start + BINDER_PAGE);
+    } else {
+      const end = keys.length - binderPage * BINDER_PAGE;
+      pageKeys = keys.slice(Math.max(0, end - BINDER_PAGE), end).reverse();
+    }
+    const people = pageKeys.map(loadCollectedPerson);
     list.innerHTML = people
       .map((p, i) => {
         const key = personKey(p);
         const active = favored.has(key);
         const label = active ? '取消收藏' : '收藏档案';
+        const sortText =
+          binderSort !== null
+            ? formatBinderSortValue(p, binderSort)
+            : binderTalentSort !== null
+              ? formatBinderTalentValue(p, binderTalentSort)
+              : '';
+        const sortTag = sortText ? `<b class="binder-stat-val">${safe(sortText)}</b> · ` : '';
         return `<article class="binder-card rarity-frame ${RARITIES[p.tier]!.key}" style="--i:${Math.min(i, 12)}">
       <button type="button" class="binder-open" data-person="${key}">
         <span class="thumb"><canvas width="336" height="176" aria-hidden="true"></canvas></span>
-        <span class="binder-meta"><strong>${safe(nameOf(p))}</strong><small>${safe(p.place)} · ${Math.floor(p.age / 12) || p.age}${p.age >= 12 ? '岁' : '个月'}</small></span>
+        <span class="binder-meta"><strong>${safe(nameOf(p))}</strong><small>${sortTag}${safe(p.place)} · ${Math.floor(p.age / 12) || p.age}${p.age >= 12 ? '岁' : '个月'}</small></span>
       </button>
       <div class="portrait-meta binder-portrait-meta">${serial(p)}${cardGrade(p, key)}</div>
       <button type="button" class="binder-favorite favorite" data-favorite="${key}" aria-pressed="${active}" aria-label="${label}" title="${label}">${icon('heart')}</button>
@@ -1144,9 +1428,13 @@ export function bootApp(): void {
     });
   }
 
+  const MAX_STACK_SHEETS = 12;
+
   function renderCardStack(total: number, faceDown = false): void {
     const hasStack = total > 1;
     const behind = hasStack ? revealQueue.length : 0;
+    const visible = Math.min(behind, MAX_STACK_SHEETS);
+    const maxVisible = Math.min(total - 1, MAX_STACK_SHEETS);
     cardStage.classList.toggle('with-stack', hasStack);
     cardStage.classList.toggle('stack-pending', hasStack && faceDown);
     if (!hasStack) {
@@ -1155,15 +1443,15 @@ export function bootApp(): void {
       return;
     }
     prepareCardBackArt();
-    const stepX = Math.min(8, 28 / (total - 1));
-    const stepY = Math.min(12, 40 / (total - 1));
+    const stepX = Math.min(8, 28 / maxVisible);
+    const stepY = Math.min(12, 40 / maxVisible);
     cardStage.style.setProperty('--stack-step-x', `${stepX}px`);
     cardStage.style.setProperty('--stack-step-y', `${stepY}px`);
-    cardStage.style.setProperty('--stack-overhang', `${behind * stepY}px`);
-    const sheets = Array.from({ length: behind }, (_, i) => {
+    cardStage.style.setProperty('--stack-overhang', `${visible * stepY}px`);
+    const sheets = Array.from({ length: visible }, (_, i) => {
       const sheet = document.createElement('div');
       sheet.className = 'stack-sheet';
-      sheet.style.setProperty('--stack-depth', String(behind - i));
+      sheet.style.setProperty('--stack-depth', String(visible - i));
       return sheet;
     });
     cardStack.replaceChildren(...sheets);
@@ -1332,6 +1620,80 @@ export function bootApp(): void {
     binderPage = 0;
     renderBinder();
   });
+  statFilter.addEventListener('click', (event) => {
+    const button = (event.target as Element | null)?.closest<HTMLButtonElement>('[data-sort]');
+    if (!button) return;
+    const sort = button.dataset.sort as BinderSortKey;
+    sfx('tick');
+    if (binderSort === sort) {
+      binderSort = null;
+    } else {
+      binderSort = sort;
+      binderTalentSort = null;
+    }
+    binderPage = 0;
+    renderBinder();
+  });
+  talentSearchInput.addEventListener('input', renderTalentSuggestions);
+  talentSearchInput.addEventListener('focus', () => {
+    if (talentSearchInput.value.trim()) renderTalentSuggestions();
+  });
+  talentSearchInput.addEventListener('keydown', (event) => {
+    if (talentSuggest.hidden || !talentSuggestItems.length) {
+      if (event.key === 'Escape') closeTalentSuggest();
+      return;
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      talentSuggestIndex = (talentSuggestIndex + 1) % talentSuggestItems.length;
+      updateTalentSuggestHighlight();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      talentSuggestIndex =
+        (talentSuggestIndex - 1 + talentSuggestItems.length) % talentSuggestItems.length;
+      updateTalentSuggestHighlight();
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      const idx = talentSuggestItems[talentSuggestIndex];
+      if (idx !== undefined) selectBinderTalent(idx);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      closeTalentSuggest();
+    }
+  });
+  talentSuggest.addEventListener('click', (event) => {
+    const button = (event.target as Element | null)?.closest<HTMLButtonElement>(
+      '[data-talent-pick]',
+    );
+    if (!button) return;
+    selectBinderTalent(Number(button.dataset.talentPick));
+  });
+  document.addEventListener('pointerdown', (event) => {
+    if (!talentSuggest.hidden && !talentSearch.contains(event.target as Node)) {
+      closeTalentSuggest();
+    }
+  });
+  talentChips.addEventListener('click', (event) => {
+    const target = event.target as Element | null;
+    const removeBtn = target?.closest<HTMLButtonElement>('[data-talent-remove]');
+    if (removeBtn) {
+      removeBinderTalent(Number(removeBtn.dataset.talentRemove));
+      return;
+    }
+    const sortBtn = target?.closest<HTMLButtonElement>('[data-talent-sort]');
+    if (sortBtn) {
+      const idx = Number(sortBtn.dataset.talentSort);
+      sfx('tick');
+      if (binderTalentSort === idx && binderSort === null) {
+        binderTalentSort = null;
+      } else {
+        binderTalentSort = idx;
+        binderSort = null;
+      }
+      binderPage = 0;
+      renderBinder();
+    }
+  });
   byId('binderPager').addEventListener('click', (event) => {
     const b = (event.target as Element | null)?.closest<HTMLButtonElement>('[data-page]');
     if (!b || b.disabled) return;
@@ -1471,10 +1833,13 @@ export function bootApp(): void {
       const shown = revealTotal - revealQueue.length;
       resultProgress.textContent = `${shown} / ${revealTotal}`;
       label.textContent = revealQueue.length ? '下一张' : '下一包';
-      dots.innerHTML = Array.from(
-        { length: revealTotal },
-        (_, i) => `<i class="${i < shown ? 'on' : ''}"></i>`,
-      ).join('');
+      dots.innerHTML =
+        revealTotal <= 12
+          ? Array.from(
+              { length: revealTotal },
+              (_, i) => `<i class="${i < shown ? 'on' : ''}"></i>`,
+            ).join('')
+          : '';
       return;
     }
     label.textContent = '下一包';
@@ -1736,6 +2101,12 @@ export function bootApp(): void {
     chip.hidden = false;
     if (chip.textContent !== '×' + total) chip.textContent = '×' + total;
     stage.classList.toggle('no-packs', total < 1);
+    const canOpenAll = isBasePack(key) && total > 1;
+    openAllButton.hidden = !canOpenAll;
+    if (canOpenAll) {
+      const text = `全部开启 ×${total}`;
+      if (openAllButton.textContent !== text) openAllButton.textContent = text;
+    }
   }
 
   function syncCurrentPack(): void {
@@ -1754,7 +2125,73 @@ export function bootApp(): void {
     renderTray();
   }
 
+  let trayDrag: { id: number; startX: number; startScroll: number; moved: boolean } | null = null;
+  let traySuppressClick = false;
+
+  tray.addEventListener('pointerdown', (event) => {
+    if (event.pointerType !== 'mouse' || event.button !== 0) return;
+    if (tray.scrollWidth <= tray.clientWidth) return;
+    trayDrag = {
+      id: event.pointerId,
+      startX: event.clientX,
+      startScroll: tray.scrollLeft,
+      moved: false,
+    };
+  });
+
+  tray.addEventListener('pointermove', (event) => {
+    if (!trayDrag || trayDrag.id !== event.pointerId) return;
+    const dx = event.clientX - trayDrag.startX;
+    if (!trayDrag.moved) {
+      if (Math.abs(dx) < 5) return;
+      trayDrag.moved = true;
+      tray.classList.add('dragging');
+      try {
+        tray.setPointerCapture(event.pointerId);
+      } catch {}
+    }
+    tray.scrollLeft = trayDrag.startScroll - dx;
+  });
+
+  const endTrayDrag = (event: PointerEvent): void => {
+    if (!trayDrag || trayDrag.id !== event.pointerId) return;
+    const moved = trayDrag.moved;
+    trayDrag = null;
+    tray.classList.remove('dragging');
+    if (tray.hasPointerCapture(event.pointerId)) {
+      try {
+        tray.releasePointerCapture(event.pointerId);
+      } catch {}
+    }
+    if (moved) {
+      traySuppressClick = true;
+      window.setTimeout(() => {
+        traySuppressClick = false;
+      }, 0);
+    }
+  };
+  tray.addEventListener('pointerup', endTrayDrag);
+  tray.addEventListener('pointercancel', endTrayDrag);
+  tray.addEventListener('lostpointercapture', endTrayDrag);
+
+  tray.addEventListener(
+    'wheel',
+    (event) => {
+      if (tray.scrollWidth <= tray.clientWidth) return;
+      if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+        tray.scrollLeft += event.deltaY;
+        event.preventDefault();
+      }
+    },
+    { passive: false },
+  );
+
   tray.addEventListener('click', (event) => {
+    if (traySuppressClick) {
+      traySuppressClick = false;
+      event.preventDefault();
+      return;
+    }
     const item = (event.target as Element | null)?.closest<HTMLElement>('[data-pack]');
     if (!item || swapping || opening || grip || progress > 0) return;
     const key = item.dataset.pack!;
