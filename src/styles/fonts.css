@@ -1,0 +1,14 @@
+@font-face {
+  font-family: Archive;
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/Archive-Regular.woff') format('woff');
+}
+@font-face {
+  font-family: Archive;
+  font-style: normal;
+  font-weight: 750;
+  font-display: swap;
+  src: url('/fonts/Archive-750.woff') format('woff');
+}

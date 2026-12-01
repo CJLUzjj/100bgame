@@ -1,0 +1,350 @@
+export type RarityKey = 'N' | 'R' | 'SR' | 'SSR' | 'UR';
+
+export type RarityTier = 0 | 1 | 2 | 3 | 4;
+
+export interface RarityInfo {
+  key: RarityKey;
+  threshold: number;
+  label: string;
+  rank: string;
+  short: string;
+}
+
+export interface RankSourceDef {
+  name: string;
+  multiplier: bigint;
+  offset: bigint;
+  _g?: number;
+}
+
+export interface AbilitySeedDef {
+  seed: number;
+  name: string;
+  description: string;
+  examples?: string;
+  since?: number;
+  until?: number;
+  minAge?: number;
+}
+
+export interface AbilityDef extends AbilitySeedDef, RankSourceDef {}
+
+export interface TalentTag {
+  i: number;
+  rank: number;
+  tier: number;
+  fromAge?: number;
+  early?: boolean;
+}
+
+export interface PersonAttribute {
+  name: string;
+  rank: number;
+  scoreRank?: number;
+  score: number;
+  tier: number;
+  basis?: string | null;
+  source?: string | null;
+}
+
+export type PersonAttributeList = PersonAttribute[] & {
+  targetX?: number;
+};
+
+export type HistoricalRawTalent = [number, number, number];
+
+export type HistoricalRow = [
+  number, // id
+  string, // name
+  number, // categoryIndex
+  string, // title
+  number, // birthMonth
+  number, // birthDetail
+  number, // birthDay
+  number | null, // deathMonth
+  number, // deathDetail
+  string, // place
+  string, // region
+  string, // country
+  number, // female (0 | 1)
+  number, // unused flag
+  string, // qid
+  HistoricalRawTalent[], // talents
+  string, // originalName
+  number | null, // looksEstimate
+  number | null, // happyEstimate
+];
+
+export type HistoricalProfileTuple = [
+  [number, number, number, number | null, number, number], // base attributes
+  [number, number, number][], // age changes: [fromAge, axis, score]
+  [string, number, number][], // talents: [name, rank, fromAge]
+  [number, string, string][], // wishes: [fromAge, zh, en]
+  string, // basis
+  string, // source
+];
+
+export interface HistoricalMeta {
+  category: string;
+  categoryIndex: number;
+  title: string;
+  originalName: string;
+  qid: string;
+  country: string;
+  birthDetail: number;
+  birthDay: number;
+  deathDetail: number;
+  looksEstimate: number | null;
+  happyEstimate: number | null;
+  occupation: string | undefined;
+  tags: TalentTag[];
+  attributeTags: TalentTag[] | null;
+}
+
+export interface Identity {
+  id: number;
+  name: string;
+  birth: number;
+  month: number;
+  birthMonth: number;
+  maxAge: number;
+  life: number | null;
+  region: string;
+  place: string;
+  female: boolean;
+  profile: string;
+  birthPeriod?: number;
+  historical?: HistoricalMeta;
+}
+
+export interface PersonSnapshot extends Identity {
+  nation: string;
+  era: string | null;
+  year: number;
+  age: number;
+  remaining: number | null;
+  role: string;
+  wish: string | undefined;
+  wishKind: string | undefined;
+  wishId: number;
+  attributes: PersonAttributeList;
+  tags: TalentTag[];
+  x: number;
+  score: number;
+  tier: number;
+  art: string;
+}
+
+export interface WishItem {
+  text: string;
+  kind: string;
+  goal?: string;
+  id: number;
+  common?: boolean;
+}
+
+export interface PlacementStats {
+  above: number;
+  below: number;
+  tied: number;
+  total: number;
+}
+
+export interface DramaWindow {
+  minimum: number;
+  maximum: number;
+  low: number;
+  high: number;
+}
+
+export interface DramaState {
+  left: number[];
+  targets: number[];
+  queue: string[];
+}
+
+export type ShelfCategory = 'normal' | 'blue' | 'purple' | 'gold';
+
+export interface PackFilter {
+  profiles?: string[] | null;
+  places?: string[] | null;
+  countries?: string[] | null;
+  from?: number | null;
+  to?: number | null;
+  age?: [number, number];
+  female?: boolean;
+  test?: (person: PersonSnapshot) => boolean;
+}
+
+export interface FamousPackOdds {
+  regularTiers: number[];
+  urChance: number;
+}
+
+export interface PackKind {
+  name: string;
+  groups: number[] | null;
+  weights?: number[];
+  lon?: number | null;
+  sky?: string;
+  filter?: PackFilter;
+  shelf?: ShelfCategory;
+  region?: string | null;
+  famous?: FamousPackOdds;
+  ad?: string;
+}
+
+export interface PityCounter {
+  off: boolean;
+  boost: number;
+}
+
+export interface LevelState {
+  lv: number;
+  charge: number;
+  tints: number[];
+}
+
+export interface MarketState {
+  slot: string;
+  offers: string[];
+  claimed: number[];
+  goldClaimLevel: number;
+  baseAt: number;
+}
+
+export interface GiftDayState {
+  day: string;
+  count: number;
+}
+
+export interface PendingCardRef {
+  key: string;
+  wishId: number;
+  queue: string[];
+  tier: number;
+  name?: string;
+}
+
+export interface PendingPackState {
+  cards: string[];
+  wishId: number;
+  queue: string[];
+  pack: string;
+  name?: string;
+  rest?: PendingCardRef[];
+}
+
+export interface TrophySaveState {
+  seen: Record<string, number>;
+  n: Record<string, number>;
+  legacy?: Record<string, number>;
+  kinds: string[];
+  day: string;
+}
+
+export interface SaveData {
+  keys: string[];
+  favorites: string[];
+  wishHistory: number[];
+  cardWishes: Record<string, number>;
+  pending: PendingPackState | null;
+  draws: number;
+  sound: boolean;
+  guideSeen: boolean;
+  drama: DramaState;
+  packs: Record<string, number>;
+  currentPack: string;
+  market: MarketState | null;
+  gifted: string[];
+  pastLives: Record<string, string>;
+  nameOverrides: Record<string, string>;
+  freeUsed: string[];
+  giftDay: GiftDayState | null;
+  trophy: TrophySaveState | null;
+  level: LevelState;
+  parked: Record<string, PendingPackState>;
+  baseLimited: boolean;
+  chests: number;
+  pity: PityCounter;
+  pitySR: PityCounter;
+  urPity: number;
+}
+
+export interface TrophyComputedStats {
+  tiers: number[];
+  attr: number[];
+  famous: number;
+  old: number;
+  now: number;
+  elders: number;
+  century: number;
+  babies: number;
+  gifted: number;
+  genius: number;
+  peak: number;
+  hex: number;
+  total: number;
+  places: number;
+  placeMax: number;
+  eraMin: number;
+  roles: number;
+  talents: number;
+}
+
+export interface TrophyTrack {
+  id: string;
+  retired?: boolean;
+  name: string;
+  goal: (n: number) => string;
+  steps: [number, number][];
+  value: (stats: TrophyComputedStats) => number;
+}
+
+export interface TrophyState {
+  track: TrophyTrack;
+  value: number;
+  reached: number;
+  done: boolean;
+  level: number;
+  target: number;
+  ratio: number;
+}
+
+export interface GiftDecodedCard {
+  id: number;
+  age: number;
+  wish: number;
+}
+
+export type LangCode =
+  | 'en'
+  | 'zh'
+  | 'zh-Hant'
+  | 'ja'
+  | 'ko'
+  | 'es'
+  | 'pt'
+  | 'fr'
+  | 'de'
+  | 'it'
+  | 'ru'
+  | 'ar'
+  | 'hi'
+  | 'id'
+  | 'tr'
+  | 'vi'
+  | 'th';
+
+export type PatternTemplate = string | ((...args: string[]) => string);
+
+export interface I18nPack {
+  ready: boolean;
+  words: Record<string, string>;
+  pats: Record<string, PatternTemplate>;
+  wishMap?: Record<string, string>;
+  post?: (text: string) => string;
+}
+
+export type ScreenId = 'home' | 'result' | 'binder' | 'market' | 'trophy';
+export type ScreenName = ScreenId;

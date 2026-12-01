@@ -1,0 +1,27 @@
+{
+  "name": "one-in-100-billion",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "server:dev": "tsx watch server/index.ts",
+    "server:start": "tsx server/index.ts",
+    "server:typecheck": "tsc -p server/tsconfig.json --noEmit",
+    "server:build": "tsc -p server/tsconfig.json",
+    "server:smoke": "tsx server/scripts/smokeTest.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.23.15",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0"
+  },
+  "dependencies": {
+    "ws": "^8.23.1"
+  }
+}
