@@ -23,6 +23,8 @@ interface ServerConfigFile {
   dataDir?: string;
   maxPayloadBytes?: number;
   heartbeatIntervalMs?: number;
+  autoSaveIntervalMs?: number;
+  shutdownTimeoutMs?: number;
   unauthenticatedTimeoutMs?: number;
   authMaxFailures?: number;
   authFailureWindowMs?: number;
@@ -144,6 +146,10 @@ export const config = {
   maxPayloadBytes: positiveInt('WS_MAX_PAYLOAD', file.maxPayloadBytes, 2 * 1024 * 1024),
   /** 协议层心跳间隔（毫秒），超过一个周期无 pong 即断开 */
   heartbeatIntervalMs: positiveInt('WS_HEARTBEAT_MS', file.heartbeatIntervalMs, 30_000),
+  /** 在线玩家定时脏数据落盘间隔（毫秒），用于抵御 SIGKILL / 进程崩溃导致的进度丢失 */
+  autoSaveIntervalMs: positiveInt('AUTO_SAVE_INTERVAL_MS', file.autoSaveIntervalMs, 15_000),
+  /** 关服/信号退出时等待全部存档落盘的最长超时时间（毫秒） */
+  shutdownTimeoutMs: positiveInt('SHUTDOWN_TIMEOUT_MS', file.shutdownTimeoutMs, 10_000),
   /** 未登录会话最长存活时间（毫秒），超时自动断开 */
   unauthenticatedTimeoutMs: positiveInt('AUTH_TIMEOUT_MS', file.unauthenticatedTimeoutMs, 5 * 60_000),
   /** 单个会话在窗口期内允许的最大登录/注册失败次数 */

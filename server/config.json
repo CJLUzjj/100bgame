@@ -13,6 +13,8 @@
   "uidStart": 10001,
   "maxPayloadBytes": 2097152,
   "heartbeatIntervalMs": 30000,
+  "autoSaveIntervalMs": 15000,
+  "shutdownTimeoutMs": 10000,
   "unauthenticatedTimeoutMs": 300000,
   "authMaxFailures": 5,
   "authFailureWindowMs": 60000,

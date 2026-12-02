@@ -82,9 +82,13 @@ export interface BattleUnitSnapshot {
 export interface ActiveSynergy {
   id: string;
   name: string;
+  category: 'fame' | 'era' | 'region' | 'special';
   level: 1 | 2;
   count: number;
+  thresholdText: string;
   desc: string;
+  memberUids: string[];
+  memberSlots: number[];
 }
 
 export interface UnitStateSnapshot {
@@ -426,64 +430,89 @@ export function computeTeamSynergies(units: BattleUnitSnapshot[]): TeamMod {
   };
   if (!units.length) return mod;
 
-  // 最高名气统御光环
+  const packMembers = (list: BattleUnitSnapshot[]) => ({
+    memberUids: list.map((u) => u.uid),
+    memberSlots: list.map((u) => u.slot),
+  });
+
+  // 最高名气统御光环（归属于提供最高名望的角色）
   const maxAura = Math.max(...units.map((u) => u.stats.fameAura));
   if (maxAura >= 0.03) {
+    const leaders = units.filter((u) => Math.abs(u.stats.fameAura - maxAura) < 1e-6);
     mod.atkPct += maxAura;
     mod.synergies.push({
       id: 'fame-aura',
       name: '名望统御',
+      category: 'fame',
       level: maxAura >= 0.12 ? 2 : 1,
-      count: 1,
-      desc: `全队攻击 +${Math.round(maxAura * 100)}%`,
+      count: leaders.length,
+      thresholdText: '队内最高名气触发',
+      desc: `全队攻击 +${Math.round(maxAura * 100)}%（高名气角色同时更易吸引敌方火力）`,
+      ...packMembers(leaders),
     });
   }
 
-  // 时代统计
-  const eraCounts = new Map<EraBucket, number>();
-  const regionCounts = new Map<string, number>();
+  // 时代与地域分组
+  const eraGroups = new Map<EraBucket, BattleUnitSnapshot[]>();
+  const regionGroups = new Map<string, BattleUnitSnapshot[]>();
   for (const u of units) {
-    eraCounts.set(u.eraBucket, (eraCounts.get(u.eraBucket) ?? 0) + 1);
-    regionCounts.set(u.person.region, (regionCounts.get(u.person.region) ?? 0) + 1);
+    const eg = eraGroups.get(u.eraBucket);
+    if (eg) eg.push(u);
+    else eraGroups.set(u.eraBucket, [u]);
+
+    const rg = regionGroups.get(u.person.region);
+    if (rg) rg.push(u);
+    else regionGroups.set(u.person.region, [u]);
   }
 
   // 跨时空联盟
-  if (eraCounts.size >= 5) {
+  if (eraGroups.size >= 5) {
     mod.startEnergy += 40;
     mod.atkPct += 0.12;
     mod.hpPct += 0.12;
     mod.synergies.push({
       id: 'cross-era-5',
       name: '纪元交响',
+      category: 'era',
       level: 2,
-      count: eraCounts.size,
-      desc: '5 时代齐聚：开局 +40 能量，全队攻血 +12%',
+      count: eraGroups.size,
+      thresholdText: '5/5 时代齐聚',
+      desc: '全队开局 +40 能量，攻击与生命 +12%',
+      ...packMembers(units),
     });
-  } else if (eraCounts.size >= 3) {
+  } else if (eraGroups.size >= 3) {
     mod.startEnergy += 22;
     mod.atkPct += 0.06;
     mod.synergies.push({
       id: 'cross-era-3',
       name: '跨时空队',
+      category: 'era',
       level: 1,
-      count: eraCounts.size,
-      desc: `${eraCounts.size} 时代协同：开局 +22 能量，攻击 +6%`,
+      count: eraGroups.size,
+      thresholdText: `${eraGroups.size}/5 不同时代`,
+      desc: '全队开局 +22 能量，攻击 +6%（凑齐 5 时代升级为纪元交响）',
+      ...packMembers(units),
     });
   }
 
   // 单时代羁绊
-  for (const [era, count] of eraCounts) {
+  for (const [era, members] of eraGroups) {
+    const count = members.length;
     if (count < 2) continue;
     const lv: 1 | 2 = count >= 4 ? 2 : 1;
+    const th = lv === 2 ? `${count}/4 满阶` : `${count}/4 (4人升阶)`;
     if (era === 'ancient') {
       mod.hpPct += lv === 2 ? 0.24 : 0.12;
       mod.lifesteal += lv === 2 ? 0.14 : 0.08;
       mod.synergies.push({
         id: 'era-ancient',
         name: `远古血脉 (${count})`,
+        category: 'era',
         level: lv,
         count,
-        desc: `生命 +${lv === 2 ? 24 : 12}%，吸血 +${lv === 2 ? 14 : 8}%`,
+        thresholdText: th,
+        desc: `全队生命 +${lv === 2 ? 24 : 12}%，攻击吸血 +${lv === 2 ? 14 : 8}%`,
+        ...packMembers(members),
       });
     } else if (era === 'antiquity') {
       mod.atkPct += lv === 2 ? 0.18 : 0.09;
@@ -491,9 +520,12 @@ export function computeTeamSynergies(units: BattleUnitSnapshot[]): TeamMod {
       mod.synergies.push({
         id: 'era-antiquity',
         name: `古典风华 (${count})`,
+        category: 'era',
         level: lv,
         count,
-        desc: `攻击 +${lv === 2 ? 18 : 9}%，防御 +${lv === 2 ? 20 : 10}%`,
+        thresholdText: th,
+        desc: `全队攻击 +${lv === 2 ? 18 : 9}%，防御 +${lv === 2 ? 20 : 10}%`,
+        ...packMembers(members),
       });
     } else if (era === 'medieval') {
       mod.defPct += lv === 2 ? 0.28 : 0.14;
@@ -501,9 +533,12 @@ export function computeTeamSynergies(units: BattleUnitSnapshot[]): TeamMod {
       mod.synergies.push({
         id: 'era-medieval',
         name: `铁血中世 (${count})`,
+        category: 'era',
         level: lv,
         count,
-        desc: `防御 +${lv === 2 ? 28 : 14}%，反伤 ${lv === 2 ? 16 : 8}%`,
+        thresholdText: th,
+        desc: `全队防御 +${lv === 2 ? 28 : 14}%，受击反伤 ${lv === 2 ? 16 : 8}%`,
+        ...packMembers(members),
       });
     } else if (era === 'earlymodern') {
       mod.atkPct += lv === 2 ? 0.18 : 0.09;
@@ -511,9 +546,12 @@ export function computeTeamSynergies(units: BattleUnitSnapshot[]): TeamMod {
       mod.synergies.push({
         id: 'era-earlymodern',
         name: `启蒙锋芒 (${count})`,
+        category: 'era',
         level: lv,
         count,
-        desc: `攻击 +${lv === 2 ? 18 : 9}%，破甲 ${lv === 2 ? 22 : 12}%`,
+        thresholdText: th,
+        desc: `全队攻击 +${lv === 2 ? 18 : 9}%，护甲穿透 ${lv === 2 ? 22 : 12}%`,
+        ...packMembers(members),
       });
     } else {
       mod.critAdd += lv === 2 ? 0.16 : 0.08;
@@ -521,59 +559,78 @@ export function computeTeamSynergies(units: BattleUnitSnapshot[]): TeamMod {
       mod.synergies.push({
         id: 'era-modern',
         name: `现代浪潮 (${count})`,
+        category: 'era',
         level: lv,
         count,
-        desc: `暴击 +${lv === 2 ? 16 : 8}%，先攻 +${lv === 2 ? 18 : 9}%`,
+        thresholdText: th,
+        desc: `全队暴击 +${lv === 2 ? 16 : 8}%，先攻速度 +${lv === 2 ? 18 : 9}%`,
+        ...packMembers(members),
       });
     }
   }
 
   // 地域羁绊
-  let topRegion: [string, number] | null = null;
-  for (const entry of regionCounts) {
-    if (!topRegion || entry[1] > topRegion[1]) topRegion = entry;
+  let topRegion: [string, BattleUnitSnapshot[]] | null = null;
+  for (const entry of regionGroups) {
+    if (!topRegion || entry[1].length > topRegion[1].length) topRegion = entry;
   }
-  if (topRegion && topRegion[1] >= 3) {
-    const lv: 1 | 2 = topRegion[1] >= 5 ? 2 : 1;
+  if (topRegion && topRegion[1].length >= 3) {
+    const members = topRegion[1];
+    const count = members.length;
+    const lv: 1 | 2 = count >= 5 ? 2 : 1;
     mod.hpPct += lv === 2 ? 0.18 : 0.1;
     mod.atkPct += lv === 2 ? 0.14 : 0.08;
     mod.synergies.push({
       id: `region-${topRegion[0]}`,
-      name: `${topRegion[0]}同乡 (${topRegion[1]})`,
+      name: `${topRegion[0]}同乡 (${count})`,
+      category: 'region',
       level: lv,
-      count: topRegion[1],
-      desc: `全队血攻 +${lv === 2 ? '18%/14%' : '10%/8%'}`,
+      count,
+      thresholdText: lv === 2 ? '5/5 满阶' : `${count}/5 (5人升阶)`,
+      desc: `全队生命 +${lv === 2 ? 18 : 10}%，攻击 +${lv === 2 ? 14 : 8}%`,
+      ...packMembers(members),
     });
-  } else if (regionCounts.size >= 4) {
+  } else if (regionGroups.size >= 4) {
     mod.spdPct += 0.12;
     mod.dodgeAdd += 0.05;
     mod.synergies.push({
       id: 'region-global',
-      name: `五洲联军 (${regionCounts.size})`,
-      level: regionCounts.size >= 5 ? 2 : 1,
-      count: regionCounts.size,
+      name: `五洲联军 (${regionGroups.size})`,
+      category: 'region',
+      level: regionGroups.size >= 5 ? 2 : 1,
+      count: regionGroups.size,
+      thresholdText: `${regionGroups.size} 大洲齐聚`,
       desc: '全队速度 +12%，闪避 +5%',
+      ...packMembers(units),
     });
   }
 
   // 特殊人生特征
-  if (units.some((u) => u.isChild)) {
+  const childMembers = units.filter((u) => u.isChild);
+  if (childMembers.length) {
     mod.critAdd += 0.06;
     mod.synergies.push({
       id: 'child-luck',
       name: '童心气运',
+      category: 'special',
       level: 1,
-      count: units.filter((u) => u.isChild).length,
-      desc: '全队暴击 +6%，后排幼童不易被集火',
+      count: childMembers.length,
+      thresholdText: '6 岁以下幼童触发',
+      desc: '全队暴击 +6%；幼童置后排时被集火概率大幅降低',
+      ...packMembers(childMembers),
     });
   }
-  if (units.some((u) => u.isElder)) {
+  const elderMembers = units.filter((u) => u.isElder);
+  if (elderMembers.length) {
     mod.synergies.push({
       id: 'elder-wisdom',
       name: '岁月沉淀',
+      category: 'special',
       level: 1,
-      count: units.filter((u) => u.isElder).length,
-      desc: '百岁长者在场，每 3 回合全队攻击 +5%',
+      count: elderMembers.length,
+      thresholdText: '百岁长者触发',
+      desc: '每经过 3 回合全队攻击永久 +5%',
+      ...packMembers(elderMembers),
     });
   }
 

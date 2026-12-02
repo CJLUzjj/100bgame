@@ -131,7 +131,15 @@ async function main(): Promise<void> {
 
   const wss = new WebSocketServer({ server: http, path: config.wsPath, maxPayload: config.maxPayloadBytes });
 
+  let shuttingDown = false;
+  /** 跟踪每个在线会话当前在途的串行消息队列，关服前先等待已接收的同步帧处理完毕再统一落盘 */
+  const sessionQueues = new Map<string, Promise<void>>();
+
   wss.on('connection', (socket: WebSocket, req: IncomingMessage) => {
+    if (shuttingDown) {
+      socket.close(CloseCode.SHUTDOWN, 'server shutting down');
+      return;
+    }
     const forwarded = req.headers['x-forwarded-for'];
     const remote = (typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : '') || req.socket.remoteAddress || '?';
     const session = ctx.sessions.create(socket, remote);
@@ -143,12 +151,17 @@ async function main(): Promise<void> {
 
     // 串行处理同一会话的消息，保证请求与断线存档按到达顺序执行
     let queue: Promise<void> = Promise.resolve();
+    const enqueue = (task: () => Promise<void> | void) => {
+      queue = queue.catch(() => undefined).then(task);
+      sessionQueues.set(session.id, queue);
+    };
 
     socket.on('pong', () => {
       session.alive = true;
     });
 
     socket.on('message', (data: RawData, isBinary: boolean) => {
+      if (shuttingDown) return;
       if (isBinary) {
         session.sendError('BAD_MESSAGE', 'binary frames are not supported');
         return;
@@ -158,20 +171,19 @@ async function main(): Promise<void> {
         session.sendError('BAD_MESSAGE', 'malformed message');
         return;
       }
-      queue = queue.then(() => router.dispatch(session, msg));
+      enqueue(() => router.dispatch(session, msg));
     });
 
     socket.on('close', () => {
       clearTimeout(authTimer);
-      queue = queue
-        .catch(() => undefined)
-        .then(async () => {
-          const detached = ctx.sessions.remove(session);
-          if (detached) {
-            await ctx.players.saveOnOffline(detached);
-            void notifyFriendsPresence(ctx, detached.uid, false);
-          }
-        });
+      enqueue(async () => {
+        const detached = ctx.sessions.remove(session);
+        sessionQueues.delete(session.id);
+        if (detached && !shuttingDown) {
+          await ctx.players.saveOnOffline(detached).catch(() => undefined);
+          void notifyFriendsPresence(ctx, detached.uid, false);
+        }
+      });
     });
 
     socket.on('error', (err) => {
@@ -194,27 +206,92 @@ async function main(): Promise<void> {
     }
   }, config.heartbeatIntervalMs);
 
+  // 定时脏数据落盘：定期将有改动的在线玩家存档写入 MongoDB，降低 kill -9 / OOM / 意外断电丢档风险
+  let autoSaveRunning = false;
+  const autoSaveTimer = setInterval(() => {
+    if (shuttingDown || autoSaveRunning) return;
+    autoSaveRunning = true;
+    void ctx.players
+      .flushDirty()
+      .catch((err: unknown) => {
+        log.warn(`periodic autosave failed: ${err instanceof Error ? err.message : String(err)}`);
+      })
+      .finally(() => {
+        autoSaveRunning = false;
+      });
+  }, config.autoSaveIntervalMs);
+
   http.listen(config.port, config.host, () => {
     log.info(
-      `listening on ws://${config.host}:${config.port}${config.wsPath} (mongo: ${redactMongoUri(config.mongoUri)}/${config.mongoDbName})`,
+      `listening on ws://${config.host}:${config.port}${config.wsPath} (mongo: ${redactMongoUri(config.mongoUri)}/${config.mongoDbName}, autosave: ${config.autoSaveIntervalMs}ms)`,
     );
   });
 
-  let shuttingDown = false;
-  const shutdown = async (signal: string) => {
+  const shutdown = async (signal: string, exitCode = 0) => {
     if (shuttingDown) return;
     shuttingDown = true;
-    log.info(`${signal} received, shutting down`);
+    log.info(`${signal} received, flushing all player saves before exit...`);
     clearInterval(heartbeat);
-    await ctx.players.flushAll();
-    for (const session of ctx.sessions.all()) session.close(CloseCode.SHUTDOWN, 'server shutdown');
-    wss.close();
-    http.close();
-    await mongo.close().catch(() => undefined);
-    process.exit(0);
+    clearInterval(autoSaveTimer);
+
+    // 兜底硬超时，避免 MongoDB 异常阻塞导致进程无法退出
+    const forceExitTimer = setTimeout(() => {
+      log.error(`shutdown timed out after ${config.shutdownTimeoutMs}ms, forcing exit`);
+      process.exit(exitCode || 1);
+    }, config.shutdownTimeoutMs);
+    forceExitTimer.unref();
+
+    try {
+      // 1. 停止接收新连接
+      wss.close();
+      http.close();
+
+      // 2. 等待所有会话已入队的最后一条消息处理完成（最多 1.5s），避免最后一次抽卡/同步尚未写入内存
+      const inflight = Array.from(sessionQueues.values());
+      if (inflight.length > 0) {
+        await Promise.race([
+          Promise.allSettled(inflight),
+          new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+        ]);
+      }
+
+      // 3. 将全部在线玩家存档与未完成写盘链刷入 MongoDB
+      const { saved, failed } = await ctx.players.flushAll(signal);
+      log.info(`shutdown save finished: saved=${saved}, failed=${failed}`);
+
+      // 4. 通知在线客户端关服断开，并关闭数据库连接
+      for (const session of ctx.sessions.all()) {
+        session.close(CloseCode.SHUTDOWN, 'server shutdown');
+      }
+      await mongo.close().catch(() => undefined);
+    } catch (err) {
+      log.error(`error during shutdown (${signal})`, err);
+    } finally {
+      clearTimeout(forceExitTimer);
+      process.exit(exitCode);
+    }
   };
-  process.on('SIGINT', () => void shutdown('SIGINT'));
-  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT', 'SIGUSR2'] as const) {
+    process.on(sig, () => {
+      void shutdown(sig, 0);
+    });
+  }
+  // 兼容 PM2 等进程管理器的优雅退出消息
+  process.on('message', (msg) => {
+    if (msg === 'shutdown') {
+      void shutdown('PM2_SHUTDOWN', 0);
+    }
+  });
+  // 未捕获异常/未处理 Promise 拒绝时先紧急存档再退出
+  process.on('uncaughtException', (err) => {
+    log.error('uncaughtException, triggering emergency save', err);
+    void shutdown('uncaughtException', 1);
+  });
+  process.on('unhandledRejection', (reason) => {
+    log.error('unhandledRejection, triggering emergency save', reason);
+    void shutdown('unhandledRejection', 1);
+  });
 }
 
 main().catch((err: unknown) => {

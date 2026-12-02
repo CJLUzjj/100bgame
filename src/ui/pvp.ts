@@ -22,6 +22,7 @@ import {
   ratingTierInfo,
   resolveSlotPerson,
   simulateBattle,
+  type ActiveSynergy,
   type AsyncOpponent,
   type BattleEvent,
   type BattleReport,
@@ -146,6 +147,8 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
   let tab: PvpTab = 'match';
   let lineupKind: LineupKind = 'attack';
   let selectedSlot = 0;
+  let focusedSynergyId: string | null = null;
+  let battleSynergy: { side: 'A' | 'B'; id: string } | null = null;
 
   // Picker state
   let pickerTier = -1; // -1 = all
@@ -355,6 +358,7 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
     }
 
     stopBattleTimer();
+    battleSynergy = null;
     const seed = opts.seed ?? ((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0 || 1);
     const report = simulateBattle(myLineup, opponent.lineup, seed);
     const myRatingBefore = opts.myRatingBefore ?? getMyRating();
@@ -688,6 +692,141 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
     return Math.max(0, Math.min(100, Math.round(n * 10) / 10));
   }
 
+  function slotShortLabel(slot: number): string {
+    return slot < 2 ? `前${slot + 1}` : `后${slot - 1}`;
+  }
+
+  function synergyCatIcon(cat: ActiveSynergy['category']): string {
+    if (cat === 'fame') return '👑';
+    if (cat === 'era') return '⏳';
+    if (cat === 'region') return '🌍';
+    return '✨';
+  }
+
+  function renderSynergyDetailCard(
+    syn: ActiveSynergy,
+    units: BattleUnitSnapshot[],
+    opts: { clickableMember?: boolean; side?: 'A' | 'B' } = {},
+  ): string {
+    const members = syn.memberSlots
+      .map((slot) => units.find((u) => u.slot === slot))
+      .filter((u): u is BattleUnitSnapshot => !!u);
+    const closeAct = opts.side ? 'toggle-battle-synergy' : 'toggle-synergy';
+    const sideAttr = opts.side ? ` data-syn-side="${opts.side}"` : '';
+    return `<div class="pvp-syn-detail">
+      <div class="pvp-syn-detail-head">
+        <div class="pvp-syn-detail-title">
+          <b>${synergyCatIcon(syn.category)} ${esc(syn.name)}</b>
+          <span class="pvp-syn-lvl lv-${syn.level}">Lv.${syn.level} · ${esc(syn.thresholdText)}</span>
+        </div>
+        <button type="button" class="pvp-syn-close" data-act="${closeAct}" data-syn-id="${esc(syn.id)}"${sideAttr} aria-label="收起">✕</button>
+      </div>
+      <div class="pvp-syn-detail-effect"><b>效果：</b>${esc(syn.desc)}</div>
+      <div class="pvp-syn-detail-members">
+        <span class="pvp-syn-mem-label">归属角色：</span>
+        ${members
+          .map((m) =>
+            opts.clickableMember
+              ? `<button type="button" class="pvp-syn-mem-chip" data-act="select-slot" data-slot="${m.slot}"><i>${slotShortLabel(m.slot)}</i>${esc(nameOf(m.person))}</button>`
+              : `<span class="pvp-syn-mem-chip"><i>${slotShortLabel(m.slot)}</i>${esc(nameOf(m.person))}</span>`,
+          )
+          .join('')}
+      </div>
+    </div>`;
+  }
+
+  function renderInteractiveSynergies(
+    synergies: ActiveSynergy[],
+    units: BattleUnitSnapshot[],
+    opts: {
+      activeId: string | null;
+      ownedUnitSlot?: number | null;
+      emptyHint: string;
+      clickableMember?: boolean;
+      battleSide?: 'A' | 'B';
+    },
+  ): string {
+    if (!synergies.length) {
+      return `<div class="pvp-syn-block"><div class="pvp-syn-strip"><span class="pvp-syn-none">${esc(opts.emptyHint)}</span></div></div>`;
+    }
+    const actName = opts.battleSide ? 'toggle-battle-synergy' : 'toggle-synergy';
+    const sideAttr = opts.battleSide ? ` data-syn-side="${opts.battleSide}"` : '';
+    const focused = synergies.find((s) => s.id === opts.activeId) ?? null;
+
+    const pillsHtml = synergies
+      .map((s) => {
+        const isOpen = s.id === focused?.id;
+        const isOwned =
+          opts.ownedUnitSlot !== undefined &&
+          opts.ownedUnitSlot !== null &&
+          s.memberSlots.includes(opts.ownedUnitSlot);
+        return `<button type="button" class="pvp-syn-pill lv-${s.level}${isOpen ? ' is-open' : ''}${isOwned ? ' is-owned' : ''}" data-act="${actName}" data-syn-id="${esc(s.id)}"${sideAttr}>
+          <span class="pvp-syn-ico">${synergyCatIcon(s.category)}</span>
+          <span>${esc(s.name)}</span>
+          ${isOwned ? '<i class="pvp-syn-dot" title="当前选中角色属于此羁绊"></i>' : ''}
+        </button>`;
+      })
+      .join('');
+
+    const detailHtml = focused
+      ? renderSynergyDetailCard(focused, units, {
+          clickableMember: opts.clickableMember,
+          side: opts.battleSide,
+        })
+      : `<div class="pvp-syn-tip">点击上方羁绊查看效果并高亮对应角色</div>`;
+
+    const detailHostAttr = opts.battleSide ? ` data-battle-syn-detail="${opts.battleSide}"` : '';
+    return `<div class="pvp-syn-block">
+      <div class="pvp-syn-strip">${pillsHtml}</div>
+      <div${detailHostAttr}>${detailHtml}</div>
+    </div>`;
+  }
+
+  function updateBattleSynergyUI(): void {
+    if (!battle) return;
+    const b = battle;
+    const activeSyn = battleSynergy
+      ? (battleSynergy.side === 'A' ? b.report.synergiesA : b.report.synergiesB).find(
+          (s) => s.id === battleSynergy!.id,
+        ) ?? null
+      : null;
+
+    // 零闪烁更新场上单位的高亮与压暗状态
+    for (const u of [...b.report.unitsA, ...b.report.unitsB]) {
+      const tile = container.querySelector<HTMLElement>(`[data-unit-uid="${u.uid}"]`);
+      if (!tile) continue;
+      if (!activeSyn || !battleSynergy) {
+        tile.classList.remove('is-syn-match', 'is-syn-dim');
+      } else if (u.side === battleSynergy.side) {
+        const matched = activeSyn.memberUids.includes(u.uid);
+        tile.classList.toggle('is-syn-match', matched);
+        tile.classList.toggle('is-syn-dim', !matched);
+      } else {
+        tile.classList.remove('is-syn-match', 'is-syn-dim');
+      }
+    }
+
+    // 更新按钮激活态与展开详情卡
+    for (const side of ['A', 'B'] as const) {
+      const list = side === 'A' ? b.report.synergiesA : b.report.synergiesB;
+      const units = side === 'A' ? b.report.unitsA : b.report.unitsB;
+      const focused = battleSynergy?.side === side ? list.find((s) => s.id === battleSynergy!.id) ?? null : null;
+      container
+        .querySelectorAll<HTMLButtonElement>(`[data-act="toggle-battle-synergy"][data-syn-side="${side}"]`)
+        .forEach((el) => {
+          el.classList.toggle('is-open', el.dataset.synId === focused?.id);
+        });
+      const host = container.querySelector<HTMLElement>(`[data-battle-syn-detail="${side}"]`);
+      if (host) {
+        host.innerHTML = focused
+          ? renderSynergyDetailCard(focused, units, { side })
+          : list.length
+            ? `<div class="pvp-syn-tip">点击上方羁绊查看效果并高亮对应角色</div>`
+            : '';
+      }
+    }
+  }
+
   /* ===================== 渲染：战斗舞台 ===================== */
 
   function renderUnitTile(u: BattleUnitSnapshot, st: UnitStateSnapshot | undefined): string {
@@ -700,7 +839,13 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
     const hpPct = clampPct((hp / Math.max(1, maxHp)) * 100);
     const shPct = clampPct((shield / Math.max(1, maxHp)) * 100);
     const enPct = clampPct(energy);
-    return `<div class="pvp-unit ${rarity}${alive ? '' : ' is-dead'}" data-unit-uid="${u.uid}" title="${esc(u.displayName)} · ${esc(u.primarySkill.badge)}">
+    let synCls = '';
+    if (battle && battleSynergy && battleSynergy.side === u.side) {
+      const list = u.side === 'A' ? battle.report.synergiesA : battle.report.synergiesB;
+      const syn = list.find((s) => s.id === battleSynergy!.id);
+      if (syn) synCls = syn.memberUids.includes(u.uid) ? ' is-syn-match' : ' is-syn-dim';
+    }
+    return `<div class="pvp-unit ${rarity}${alive ? '' : ' is-dead'}${synCls}" data-unit-uid="${u.uid}" title="${esc(u.displayName)} · ${esc(u.primarySkill.badge)}">
       <div class="pvp-unit-fx"></div>
       <div class="pvp-unit-art">
         <canvas width="84" height="44" data-pvp-canvas="${u.uid}"></canvas>
@@ -816,9 +961,11 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
           <b>${esc(b.opponent.name)}</b>
           <span class="pvp-tier-chip" style="--tier-c:${oppTier.color}">${oppTier.name} ${b.opponent.rating}</span>
         </div>
-        <div class="pvp-syn-strip">
-          ${b.report.synergiesB.map((s) => `<span class="pvp-syn-pill lv-${s.level}" title="${esc(s.desc)}">${esc(s.name)}</span>`).join('') || '<span class="pvp-syn-none">无羁绊</span>'}
-        </div>
+        ${renderInteractiveSynergies(b.report.synergiesB, b.report.unitsB, {
+          activeId: battleSynergy?.side === 'B' ? battleSynergy.id : null,
+          emptyHint: '对手未激活羁绊',
+          battleSide: 'B',
+        })}
       </div>
 
       <div class="pvp-board">
@@ -836,9 +983,11 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
           <b>${esc(b.myName)}</b>
           <span class="pvp-tier-chip" style="--tier-c:${myTier.color}">${myTier.name} ${b.myRatingBefore}</span>
         </div>
-        <div class="pvp-syn-strip">
-          ${b.report.synergiesA.map((s) => `<span class="pvp-syn-pill lv-${s.level}" title="${esc(s.desc)}">${esc(s.name)}</span>`).join('') || '<span class="pvp-syn-none">无羁绊</span>'}
-        </div>
+        ${renderInteractiveSynergies(b.report.synergiesA, b.report.unitsA, {
+          activeId: battleSynergy?.side === 'A' ? battleSynergy.id : null,
+          emptyHint: '我方未激活羁绊',
+          battleSide: 'A',
+        })}
       </div>
 
       ${summaryHtml}
@@ -862,6 +1011,7 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
     const myUnits = myLineup.map((c) => buildBattleUnit(c, 'A'));
     const myCost = myUnits.reduce((s, u) => s + u.stats.cost, 0);
     const mySyns = computeTeamSynergies(myUnits).synergies;
+    const focusedMatchSyn = mySyns.find((s) => s.id === focusedSynergyId) ?? null;
 
     const myTeamPreview = save.keys.length
       ? `<section class="social-card pvp-my-team">
@@ -874,10 +1024,15 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
               .map((slot) => {
                 const u = myUnits.find((x) => x.slot === slot);
                 if (!u) {
-                  return `<button type="button" class="pvp-mini-slot empty" data-act="go-lineup" data-slot="${slot}"><span>${slot < 2 ? '前' : '后'}</span></button>`;
+                  return `<button type="button" class="pvp-mini-slot is-empty" data-act="go-lineup" data-slot="${slot}"><span>${slot < 2 ? '前' : '后'}</span></button>`;
                 }
                 const r = formatRarityKey(u.person.tier);
-                return `<button type="button" class="pvp-mini-slot ${r}" data-act="go-lineup" data-slot="${slot}">
+                const synCls = focusedMatchSyn
+                  ? focusedMatchSyn.memberSlots.includes(slot)
+                    ? ' is-syn-match'
+                    : ' is-syn-dim'
+                  : '';
+                return `<button type="button" class="pvp-mini-slot ${r}${synCls}" data-act="go-lineup" data-slot="${slot}">
                   <canvas width="84" height="44" data-match-my="${slot}"></canvas>
                   <i>${r}</i>
                   <b>${esc(nameOf(u.person))}</b>
@@ -885,9 +1040,10 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
               })
               .join('')}
           </div>
-          <div class="pvp-syn-strip">
-            ${mySyns.map((s) => `<span class="pvp-syn-pill lv-${s.level}" title="${esc(s.desc)}">${esc(s.name)}</span>`).join('') || '<span class="pvp-syn-none">点击上方槽位调整阵型以激活时代/地域羁绊</span>'}
-          </div>
+          ${renderInteractiveSynergies(mySyns, myUnits, {
+            activeId: focusedSynergyId,
+            emptyHint: '点击上方槽位调整阵型以激活时代/地域羁绊',
+          })}
         </section>`
       : `<section class="social-card social-offline">
           <h3>还没有可出战的人生档案</h3>
@@ -1039,6 +1195,7 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
     const totalPower = units.reduce((s, u) => s + u.stats.power, 0);
     const budgetPct = Math.min(100, Math.round((totalCost / ARENA_BUDGET) * 100));
     const synMod = computeTeamSynergies(units);
+    const focusedSyn = synMod.synergies.find((s) => s.id === focusedSynergyId) ?? null;
     const selectedUnit = units.find((u) => u.slot === selectedSlot) ?? null;
 
     const renderFormationSlot = (slot: number) => {
@@ -1046,22 +1203,65 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
       const isSel = slot === selectedSlot;
       const posLabel = slot < 2 ? `${t('前排')} ${slot + 1}` : `${t('后排')} ${slot - 1}`;
       if (!u) {
-        return `<button type="button" class="pvp-form-slot empty${isSel ? ' selected' : ''}" data-act="select-slot" data-slot="${slot}">
+        return `<button type="button" class="pvp-form-slot is-empty${isSel ? ' is-selected' : ''}" data-act="select-slot" data-slot="${slot}">
           <b>+</b>
           <span>${posLabel}</span>
         </button>`;
       }
       const r = formatRarityKey(u.person.tier);
-      return `<button type="button" class="pvp-form-slot ${r}${isSel ? ' selected' : ''}" data-act="select-slot" data-slot="${slot}">
+      const isSynMatch = focusedSyn ? focusedSyn.memberSlots.includes(slot) : false;
+      const isSynDim = !!focusedSyn && !isSynMatch;
+      return `<button type="button" class="pvp-form-slot ${r}${isSel ? ' is-selected' : ''}${isSynMatch ? ' is-syn-match' : ''}${isSynDim ? ' is-syn-dim' : ''}" data-act="select-slot" data-slot="${slot}">
         <div class="pvp-form-art">
           <canvas width="84" height="44" data-form-canvas="${slot}"></canvas>
           <i class="pvp-form-grade ${r}">${r}</i>
+          ${isSynMatch ? '<span class="pvp-form-syn-mark">✦羁绊</span>' : ''}
           <em class="pvp-form-cost">${u.stats.cost}费</em>
         </div>
         <div class="pvp-form-name">${esc(nameOf(u.person))}</div>
         <div class="pvp-form-sub">${esc(u.primarySkill.badge)} · 战${u.stats.power}</div>
       </button>`;
     };
+
+    let unitSynergiesHtml = '';
+    if (selectedUnit) {
+      const ownedSyns = synMod.synergies.filter((s) => s.memberSlots.includes(selectedUnit.slot));
+      const sameEraCount = units.filter((u) => u.eraBucket === selectedUnit.eraBucket).length;
+      const sameRegionCount = units.filter((u) => u.person.region === selectedUnit.person.region).length;
+      const eraLabel = ERA_BUCKET_LABELS[selectedUnit.eraBucket];
+      const naturalChips: string[] = [
+        `<span class="pvp-nat-tag${sameEraCount >= 2 ? ' is-lit' : ''}">⏳ ${eraLabel} ${sameEraCount}/2</span>`,
+        `<span class="pvp-nat-tag${sameRegionCount >= 3 ? ' is-lit' : ''}">🌍 ${esc(selectedUnit.person.region)} ${sameRegionCount}/3</span>`,
+      ];
+      if (selectedUnit.isChild) naturalChips.push(`<span class="pvp-nat-tag is-lit">✨ 幼童 (童心气运)</span>`);
+      if (selectedUnit.isElder) naturalChips.push(`<span class="pvp-nat-tag is-lit">✨ 百岁长者 (岁月沉淀)</span>`);
+      if (selectedUnit.stats.fameAura >= 0.03) {
+        naturalChips.push(
+          `<span class="pvp-nat-tag${ownedSyns.some((s) => s.id === 'fame-aura') ? ' is-lit' : ''}">👑 名望 +${Math.round(selectedUnit.stats.fameAura * 100)}%</span>`,
+        );
+      }
+
+      unitSynergiesHtml = `<div class="pvp-insp-syns">
+        <div class="pvp-insp-syns-head">
+          <span>该角色所属羁绊</span>
+          <div class="pvp-nat-tags">${naturalChips.join('')}</div>
+        </div>
+        ${
+          ownedSyns.length
+            ? `<div class="pvp-insp-syn-list">
+                ${ownedSyns
+                  .map(
+                    (s) => `<button type="button" class="pvp-insp-syn-row${focusedSyn?.id === s.id ? ' is-open' : ''}" data-act="toggle-synergy" data-syn-id="${esc(s.id)}">
+                      <b>${synergyCatIcon(s.category)} ${esc(s.name)}</b>
+                      <span>${esc(s.desc)}</span>
+                    </button>`,
+                  )
+                  .join('')}
+              </div>`
+            : `<div class="pvp-syn-tip">暂未激活羁绊：凑齐 2 名「${eraLabel}」或 3 名「${esc(selectedUnit.person.region)}」即可激活</div>`
+        }
+      </div>`;
+    }
 
     const inspectorHtml = selectedUnit
       ? `<div class="pvp-inspector">
@@ -1084,9 +1284,10 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
             <span>闪避 <b>${Math.round(selectedUnit.stats.dodge * 100)}%</b></span>
           </div>
           <div class="pvp-insp-skill">
-            <span class="pvp-syn-pill lv-2">${esc(selectedUnit.primarySkill.badge)} · ${esc(selectedUnit.primarySkill.name)}</span>
+            <span class="pvp-skill-badge">${esc(selectedUnit.primarySkill.badge)} · ${esc(selectedUnit.primarySkill.name)}</span>
             <span>${esc(selectedUnit.primarySkill.summary)}（源自「${esc(selectedUnit.primarySkill.tagName)}」）</span>
           </div>
+          ${unitSynergiesHtml}
           ${
             selectedUnit.hasWishBurst
               ? `<div class="pvp-insp-trait">✨ 携带【未竟心愿】亡语：阵亡时触发全队心愿增益</div>`
@@ -1098,7 +1299,7 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
               : ''
           }
         </div>`
-      : `<div class="pvp-inspector empty">已选中 <b>${selectedSlot < 2 ? `前排 ${selectedSlot + 1}` : `后排 ${selectedSlot - 1}`}</b>，点击下方图鉴卡片即可上阵</div>`;
+      : `<div class="pvp-inspector is-empty">已选中 <b>${selectedSlot < 2 ? `前排 ${selectedSlot + 1}` : `后排 ${selectedSlot - 1}`}</b>，点击下方图鉴卡片即可上阵</div>`;
 
     const allCards = getFilteredPickerCards();
     const pageSize = 12;
@@ -1121,13 +1322,16 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
         </div>
 
         <div class="pvp-formation">
-          <div class="pvp-form-row front">${[0, 1].map(renderFormationSlot).join('')}</div>
-          <div class="pvp-form-row back">${[2, 3, 4].map(renderFormationSlot).join('')}</div>
+          <div class="pvp-form-row is-front">${[0, 1].map(renderFormationSlot).join('')}</div>
+          <div class="pvp-form-row is-back">${[2, 3, 4].map(renderFormationSlot).join('')}</div>
         </div>
 
-        <div class="pvp-syn-strip">
-          ${synMod.synergies.map((s) => `<span class="pvp-syn-pill lv-${s.level}" title="${esc(s.desc)}">${esc(s.name)}</span>`).join('') || '<span class="pvp-syn-none">暂无羁绊（试试凑齐 2 同时代 / 3 跨时代 / 3 同地域）</span>'}
-        </div>
+        ${renderInteractiveSynergies(synMod.synergies, units, {
+          activeId: focusedSynergyId,
+          ownedUnitSlot: selectedUnit ? selectedUnit.slot : null,
+          emptyHint: '暂无羁绊（试试凑齐 2 同时代 / 3 跨时代 / 3 同地域）',
+          clickableMember: true,
+        })}
 
         ${inspectorHtml}
 
@@ -1179,11 +1383,12 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
                         <canvas width="84" height="44" data-pick-canvas="${idx}"></canvas>
                         <i class="pvp-form-grade ${r}">${r}</i>
                         <em class="pvp-form-cost">${item.unit.stats.cost}费</em>
-                        ${inTeam ? `<span class="pvp-pick-in">${item.inLineupSlot < 2 ? '前' : '后'}${item.inLineupSlot + 1}</span>` : ''}
+                        ${inTeam ? `<span class="pvp-pick-in">${slotShortLabel(item.inLineupSlot)}</span>` : ''}
                       </div>
                       <div class="pvp-pick-meta">
                         <b>${esc(nameOf(item.person))}</b>
                         <span>${esc(item.unit.primarySkill.badge)} · 战${item.unit.stats.power}</span>
+                        <span class="pvp-pick-tags">${ERA_BUCKET_LABELS[item.unit.eraBucket]} · ${esc(item.person.region)}</span>
                       </div>
                     </button>`;
                   })
@@ -1493,7 +1698,33 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
       if (next && next !== tab) {
         sfx('tick');
         tab = next;
+        focusedSynergyId = null;
         render();
+      }
+      return;
+    }
+
+    if (act === 'toggle-synergy') {
+      const id = btn.dataset.synId ?? '';
+      if (id) {
+        sfx('tick');
+        focusedSynergyId = focusedSynergyId === id ? null : id;
+        render();
+      }
+      return;
+    }
+
+    if (act === 'toggle-battle-synergy' && battle) {
+      const id = btn.dataset.synId ?? '';
+      const side = btn.dataset.synSide === 'B' ? 'B' : 'A';
+      if (id) {
+        sfx('tick');
+        if (battleSynergy && battleSynergy.side === side && battleSynergy.id === id) {
+          battleSynergy = null;
+        } else {
+          battleSynergy = { side, id };
+        }
+        updateBattleSynergyUI();
       }
       return;
     }

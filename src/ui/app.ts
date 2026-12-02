@@ -524,7 +524,7 @@ export async function bootApp(
     social: 'socialButton',
     arena: 'arenaButton',
   };
-  const drawerTabs = new Set<ScreenName>(['trophy', 'social']);
+  const drawerTabs = new Set<ScreenName>(['trophy', 'social', 'arena']);
   const tabScroll: Record<string, number> = {
     home: 0,
     binder: 0,

@@ -104,16 +104,47 @@ export class PlayerStore {
     return this.enqueueSave(player, 'flush');
   }
 
-  /** 关服时将所有在线玩家存档落盘并等待全部写入完成 */
-  async flushAll(): Promise<void> {
+  /** 定时将所有存在未落盘变更（dirty）的在线玩家存档写入 MongoDB，降低异常强杀（如 SIGKILL）丢档风险 */
+  async flushDirty(): Promise<number> {
     const tasks: Promise<void>[] = [];
     for (const player of this.onlineByUid.values()) {
-      tasks.push(this.enqueueSave(player, 'shutdown'));
+      if (!player.dirty) continue;
+      // 若该玩家已有写入任务在途，跳过本轮避免排队堆积
+      if (this.writeChains.has(player.uid)) continue;
+      tasks.push(this.enqueueSave(player, 'autosave'));
     }
-    for (const chain of this.writeChains.values()) {
-      tasks.push(chain);
-    }
+    if (!tasks.length) return 0;
     await Promise.allSettled(tasks);
+    return tasks.length;
+  }
+
+  /** 关服时将所有在线玩家存档落盘并等待全部写入完成 */
+  async flushAll(reason = 'shutdown'): Promise<{ saved: number; failed: number }> {
+    const tasks: Promise<boolean>[] = [];
+    const queuedUids = new Set<number>();
+    for (const player of this.onlineByUid.values()) {
+      queuedUids.add(player.uid);
+      tasks.push(
+        this.enqueueSave(player, reason)
+          .then(() => true)
+          .catch(() => false),
+      );
+    }
+    for (const [uid, chain] of this.writeChains.entries()) {
+      if (queuedUids.has(uid)) continue;
+      tasks.push(
+        chain
+          .then(() => true)
+          .catch(() => false),
+      );
+    }
+    const results = await Promise.all(tasks);
+    const saved = results.filter(Boolean).length;
+    const failed = results.length - saved;
+    if (results.length > 0) {
+      log.info(`flushAll(${reason}) completed: saved=${saved}, failed=${failed}`);
+    }
+    return { saved, failed };
   }
 
   private async waitPendingWrite(uid: number): Promise<void> {
@@ -124,6 +155,7 @@ export class PlayerStore {
   private enqueueSave(player: Player, reason: string): Promise<void> {
     const uid = player.uid;
     const prev = this.writeChains.get(uid) ?? Promise.resolve();
+    // 拷贝当前快照引用与版本号；若写盘期间又有新变更，不清除 dirty 标记
     const snapshot = player.saveData;
     const name = player.name;
     const rev = player.rev;
@@ -147,13 +179,16 @@ export class PlayerStore {
           },
           { upsert: true },
         );
-        player.dirty = false;
+        if (player.rev === rev) {
+          player.dirty = false;
+        }
         log.info(
           `saved player uid=${uid} (${name}) on ${reason} (hasSave=${snapshot !== null}, rev=${rev})`,
         );
       })
       .catch((err: unknown) => {
         log.error(`failed to save player uid=${uid} on ${reason}`, err);
+        throw err;
       })
       .finally(() => {
         if (this.writeChains.get(uid) === next) {
