@@ -60,6 +60,11 @@ const EN_MAP: Record<string, string> = {
   奖杯: 'Trophies',
   预览我的展柜: 'Preview My Showcase',
   添加好友: 'Add Friend',
+  加好友: 'Add',
+  推荐好友: 'Recommended',
+  换一批: 'Shuffle',
+  '暂无可推荐的新玩家': 'No more players to recommend right now.',
+  已添加为好友: 'Added as friend',
   按UID搜索玩家: 'Search player by UID',
   输入玩家UID: 'Enter player UID',
   搜索: 'Search',
@@ -68,16 +73,8 @@ const EN_MAP: Record<string, string> = {
   未找到该玩家: 'Player not found',
   这是你自己: 'This is you',
   已是好友: 'Friends',
-  已发送申请: 'Request Sent',
-  同意申请: 'Accept Request',
-  发送好友申请: 'Send Request',
-  好友申请: 'Friend Requests',
-  同意: 'Accept',
-  拒绝: 'Decline',
-  已发出申请: 'Sent Requests',
-  等待对方确认: 'Pending',
   我的好友: 'Friends',
-  '还没有好友，试试通过 UID 添加吧': 'No friends yet — try adding one by UID.',
+  '还没有好友，试试通过 UID 或下方推荐添加吧': 'No friends yet — add one by UID or from recommendations.',
   参观展柜: 'Showcase',
   删除: 'Remove',
   确认删除: 'Confirm?',
@@ -170,11 +167,13 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
   let noticeMsg = '';
   let noticeTimer: ReturnType<typeof setTimeout> | 0 = 0;
 
-  // Search state
+  // Search & recommendation state
   let searchQuery = '';
   let searchBusy = false;
   let searchResult: SocialSearchPayload | null = null;
   let searchError = '';
+  let recBusy = false;
+  let addingUid: number | null = null;
   let copiedUid = false;
   let copyTimer: ReturnType<typeof setTimeout> | 0 = 0;
   let confirmRemoveUid: number | null = null;
@@ -195,8 +194,7 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
   const isVisible = (): boolean => !container.hidden;
 
   function emitBadge(): void {
-    const count = transport?.isOnline() ? (data?.incoming.length ?? 0) : 0;
-    onBadgeChange(count);
+    onBadgeChange(0);
   }
 
   function showNotice(msg: string): void {
@@ -279,20 +277,7 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
       void refreshList(true);
       return;
     }
-    if (ev.kind === 'request_received') {
-      const req = ev.request;
-      const exists = data.incoming.some((r) => r.fromUid === req.fromUid);
-      if (!exists) {
-        data = {
-          ...data,
-          incoming: [req, ...data.incoming],
-        };
-      }
-      if (searchResult?.player?.uid === req.fromUid) {
-        searchResult = { player: req.player, relation: 'incoming' };
-      }
-      emitBadge();
-    } else if (ev.kind === 'friend_added') {
+    if (ev.kind === 'friend_added') {
       const friend = ev.friend;
       const uid = friend.uid;
       const friends = sortFriends([friend, ...data.friends.filter((f) => f.uid !== uid)]);
@@ -301,6 +286,7 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
         friends,
         incoming: data.incoming.filter((r) => r.player.uid !== uid),
         outgoing: data.outgoing.filter((r) => r.player.uid !== uid),
+        recommendations: (data.recommendations ?? []).filter((r) => r.uid !== uid),
       };
       if (searchResult?.player?.uid === uid) {
         searchResult = { player: friend, relation: 'friend' };
@@ -322,6 +308,9 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
         ...data,
         friends: sortFriends(
           data.friends.map((f) => (f.uid === uid ? { ...f, online } : f)),
+        ),
+        recommendations: (data.recommendations ?? []).map((r) =>
+          r.uid === uid ? { ...r, online } : r,
         ),
       };
       if (showcaseData && showcaseData.profile.uid === uid) {
@@ -358,6 +347,7 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
       data = {
         ...res,
         friends: sortFriends(res.friends),
+        recommendations: res.recommendations ?? [],
       };
       errorMsg = '';
       emitBadge();
@@ -365,6 +355,23 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
       errorMsg = err instanceof Error ? err.message : String(err);
     } finally {
       loading = false;
+      if (isVisible()) render();
+    }
+  }
+
+  async function refreshRecommendations(): Promise<void> {
+    if (!transport || !transport.isOnline() || recBusy) return;
+    recBusy = true;
+    render();
+    try {
+      const recs = await transport.getRecommendedFriends();
+      if (data) {
+        data = { ...data, recommendations: recs };
+      }
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      recBusy = false;
       if (isVisible()) render();
     }
   }
@@ -421,49 +428,23 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
     }
   }
 
-  async function doSendRequest(toUid: number): Promise<void> {
-    if (!transport || !transport.isOnline()) return;
+  async function doAddFriend(toUid: number): Promise<void> {
+    if (!transport || !transport.isOnline() || addingUid === toUid) return;
+    addingUid = toUid;
+    render();
     try {
       const res = await transport.sendFriendRequest(toUid);
-      if (res.action === 'friend_added' && res.player) {
-        showNotice(`${res.player.name} ${t('已是好友')}`);
+      if (res.player) {
+        showNotice(`${res.player.name} · ${t('已添加为好友')}`);
         handleSocialEvent({ kind: 'friend_added', friend: res.player });
       } else {
-        showNotice(t('已发送申请'));
-        if (searchResult?.player?.uid === toUid) {
-          searchResult = { player: searchResult.player, relation: 'outgoing' };
-        }
         await refreshList(true);
       }
     } catch (err) {
       showNotice(err instanceof Error ? err.message : String(err));
-      render();
-    }
-  }
-
-  async function doRespondRequest(fromUid: number, accept: boolean): Promise<void> {
-    if (!transport || !transport.isOnline()) return;
-    try {
-      const res = await transport.respondFriendRequest(fromUid, accept);
-      if (accept && res.player) {
-        handleSocialEvent({
-          kind: 'friend_added',
-          friend: res.player,
-        });
-      } else if (data) {
-        data = {
-          ...data,
-          incoming: data.incoming.filter((r) => r.player.uid !== fromUid),
-        };
-        if (searchResult?.player?.uid === fromUid) {
-          searchResult = { player: searchResult.player, relation: 'none' };
-        }
-        emitBadge();
-      }
-      render();
-    } catch (err) {
-      showNotice(err instanceof Error ? err.message : String(err));
-      render();
+    } finally {
+      if (addingUid === toUid) addingUid = null;
+      if (isVisible()) render();
     }
   }
 
@@ -601,8 +582,7 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
 
     const me = data?.me;
     const friends = data?.friends ?? [];
-    const incoming = data?.incoming ?? [];
-    const outgoing = data?.outgoing ?? [];
+    const recommendations = data?.recommendations ?? [];
     const broadcasts = data?.recentBroadcasts ?? [];
 
     let searchHtml = '';
@@ -615,13 +595,10 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
       if (rel === 'self') {
         actionHtml = `<span class="social-pill">${esc(t('这是你自己'))}</span>`;
       } else if (rel === 'friend') {
-        actionHtml = `<button type="button" class="social-mini-btn primary" data-social-action="showcase" data-uid="${p.uid}">${esc(t('参观展柜'))}</button>`;
-      } else if (rel === 'outgoing') {
-        actionHtml = `<span class="social-pill">${esc(t('已发送申请'))}</span>`;
-      } else if (rel === 'incoming') {
-        actionHtml = `<button type="button" class="social-mini-btn primary" data-social-action="accept" data-uid="${p.uid}">${esc(t('同意申请'))}</button>`;
+        actionHtml = `<button type="button" class="social-mini-btn is-primary" data-social-action="showcase" data-uid="${p.uid}">${esc(t('参观展柜'))}</button>`;
       } else {
-        actionHtml = `<button type="button" class="social-mini-btn primary" data-social-action="send-req" data-uid="${p.uid}">${esc(t('发送好友申请'))}</button>`;
+        const busy = addingUid === p.uid;
+        actionHtml = `<button type="button" class="social-mini-btn is-primary" data-social-action="add-friend" data-uid="${p.uid}"${busy ? ' disabled' : ''}>${esc(t('加好友'))}</button>`;
       }
       searchHtml =
         `<div class="social-item search-hit">` +
@@ -634,40 +611,27 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
         `</div>`;
     }
 
-    const incomingHtml = incoming.length
-      ? `<div class="social-card">` +
-        `<div class="social-sec-head"><h3>${esc(t('好友申请'))}</h3><span class="social-count-pill">${incoming.length}</span></div>` +
-        `<div class="social-list">` +
-        incoming
-          .map(
-            (r) =>
+    const recommendationsHtml = recommendations.length
+      ? `<div class="social-list">` +
+        recommendations
+          .map((r) => {
+            const busy = addingUid === r.uid;
+            return (
               `<div class="social-item">` +
-              `<div class="social-avatar sm">${esc(avatarInitial(r.player.name))}</div>` +
+              `<div class="social-avatar sm">${esc(avatarInitial(r.name))}</div>` +
               `<div class="social-item-info">` +
-              `<div class="social-item-name"><b>${esc(r.player.name)}</b><span class="social-uid-mini">UID ${r.player.uid}</span></div>` +
-              `<div class="social-item-sub">Lv.${r.player.lv} · ${number(r.player.totalCards)} ${esc(t('图鉴'))}</div>` +
+              `<div class="social-item-name"><b>${esc(r.name)}</b><span class="social-status ${r.online ? 'on' : 'off'}"><i></i>${esc(t(r.online ? '在线' : '离线'))}</span></div>` +
+              `<div class="social-item-sub">UID ${r.uid} · Lv.${r.lv} · ${number(r.totalCards)} ${esc(t('图鉴'))}</div>` +
               `</div>` +
               `<div class="social-item-actions">` +
-              `<button type="button" class="social-mini-btn primary" data-social-action="accept" data-uid="${r.player.uid}">${esc(t('同意'))}</button>` +
-              `<button type="button" class="social-mini-btn ghost" data-social-action="decline" data-uid="${r.player.uid}">${esc(t('拒绝'))}</button>` +
+              `<button type="button" class="social-mini-btn is-primary" data-social-action="add-friend" data-uid="${r.uid}"${busy ? ' disabled' : ''}>${esc(t('加好友'))}</button>` +
               `</div>` +
-              `</div>`,
-          )
-          .join('') +
-        `</div></div>`
-      : '';
-
-    const outgoingHtml = outgoing.length
-      ? `<div class="social-outgoing">` +
-        `<span class="social-sub-label">${esc(t('已发出申请'))} (${outgoing.length})</span>` +
-        outgoing
-          .map(
-            (r) =>
-              `<div class="social-outgoing-row"><span>${esc(r.player.name)} <small>UID ${r.player.uid}</small></span><em>${esc(t('等待对方确认'))}</em></div>`,
-          )
+              `</div>`
+            );
+          })
           .join('') +
         `</div>`
-      : '';
+      : `<p class="social-empty-inline">${esc(t('暂无可推荐的新玩家'))}</p>`;
 
     const friendsHtml = friends.length
       ? `<div class="social-list">` +
@@ -682,15 +646,15 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
               `<div class="social-item-sub">UID ${f.uid} · Lv.${f.lv} · ${number(f.totalCards)} ${esc(t('图鉴'))}</div>` +
               `</div>` +
               `<div class="social-item-actions">` +
-              `<button type="button" class="social-mini-btn primary" data-social-action="showcase" data-uid="${f.uid}">${esc(t('参观展柜'))}</button>` +
-              `<button type="button" class="social-mini-btn ${confirming ? 'danger' : 'ghost'}" data-social-action="remove" data-uid="${f.uid}">${esc(t(confirming ? '确认删除' : '删除'))}</button>` +
+              `<button type="button" class="social-mini-btn is-primary" data-social-action="showcase" data-uid="${f.uid}">${esc(t('参观展柜'))}</button>` +
+              `<button type="button" class="social-mini-btn ${confirming ? 'is-danger' : 'is-ghost'}" data-social-action="remove" data-uid="${f.uid}">${esc(t(confirming ? '确认删除' : '删除'))}</button>` +
               `</div>` +
               `</div>`
             );
           })
           .join('') +
         `</div>`
-      : `<p class="social-empty-inline">${esc(t('还没有好友，试试通过 UID 添加吧'))}</p>`;
+      : `<p class="social-empty-inline">${esc(t('还没有好友，试试通过 UID 或下方推荐添加吧'))}</p>`;
 
     const broadcastsHtml = broadcasts.length
       ? `<div class="social-broadcast-list">` +
@@ -733,15 +697,17 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
       `<div class="social-sec-head"><h3>${esc(t('添加好友'))}</h3><span class="social-hint">${esc(t('按UID搜索玩家'))}</span></div>` +
       `<form class="social-search-form" data-social-search>` +
       `<input type="text" inputmode="numeric" pattern="[0-9]*" class="social-search-input" placeholder="${esc(t('输入玩家UID'))}" value="${esc(searchQuery)}" aria-label="${esc(t('输入玩家UID'))}">` +
-      `<button type="submit" class="social-mini-btn primary"${searchBusy ? ' disabled' : ''}>${esc(t(searchBusy ? '搜索中' : '搜索'))}</button>` +
+      `<button type="submit" class="social-mini-btn is-primary social-search-btn"${searchBusy ? ' disabled' : ''}>${esc(t(searchBusy ? '搜索中' : '搜索'))}</button>` +
       `</form>` +
       searchHtml +
-      outgoingHtml +
       `</div>` +
-      incomingHtml +
       `<div class="social-card">` +
       `<div class="social-sec-head"><h3>${esc(t('我的好友'))}</h3><span class="social-count-pill">${friends.length}</span></div>` +
       friendsHtml +
+      `</div>` +
+      `<div class="social-card">` +
+      `<div class="social-sec-head"><h3>${esc(t('推荐好友'))}</h3><button type="button" class="social-rec-btn" data-social-action="refresh-rec"${recBusy ? ' disabled' : ''}>${esc(t(recBusy ? '加载中' : '换一批'))}</button></div>` +
+      recommendationsHtml +
       `</div>` +
       `<div class="social-card">` +
       `<div class="social-sec-head"><h3>${esc(t('全服欧皇播报'))}</h3></div>` +
@@ -823,6 +789,9 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
       sfx('tick');
       confirmRemoveUid = null;
       void refreshList(false);
+    } else if (action === 'refresh-rec') {
+      sfx('tick');
+      void refreshRecommendations();
     } else if (action === 'copy-uid' && uid > 0) {
       sfx('tick');
       void copyUid(uid);
@@ -835,15 +804,9 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
       showcaseUid = null;
       showcaseData = null;
       render();
-    } else if (action === 'send-req' && uid > 0) {
+    } else if (action === 'add-friend' && uid > 0) {
       sfx('tick');
-      void doSendRequest(uid);
-    } else if (action === 'accept' && uid > 0) {
-      sfx('tick');
-      void doRespondRequest(uid, true);
-    } else if (action === 'decline' && uid > 0) {
-      sfx('tick');
-      void doRespondRequest(uid, false);
+      void doAddFriend(uid);
     } else if (action === 'remove' && uid > 0) {
       sfx('tick');
       if (confirmRemoveUid === uid) {

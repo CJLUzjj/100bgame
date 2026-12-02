@@ -28,6 +28,7 @@ export interface SocialTransport {
   getMe: () => { uid: number; name: string; username: string | null } | null;
   openLoginGate: () => void;
   getSocialList: () => Promise<SocialListPayload>;
+  getRecommendedFriends: () => Promise<PlayerSummaryDTO[]>;
   searchPlayer: (uid: number) => Promise<SocialSearchPayload>;
   sendFriendRequest: (toUid: number) => Promise<SocialActionResult>;
   respondFriendRequest: (fromUid: number, accept: boolean) => Promise<SocialActionResult>;

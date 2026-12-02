@@ -208,13 +208,22 @@ export class GameClient {
     return Date.now() - clientTime;
   }
 
-  /** 拉取个人名片、好友列表、收发申请及最近欧皇播报 */
+  /** 拉取个人名片、好友列表、推荐好友及最近欧皇播报 */
   async getSocialList(): Promise<SocialListPayload> {
     const res = await this.request('social.list', {});
     if (res.type !== 'social.list.ok') {
       throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
     }
     return res.payload;
+  }
+
+  /** 换一批推荐好友（最多 10 名在线玩家，不足从玩家表补齐） */
+  async getRecommendedFriends(): Promise<PlayerSummaryDTO[]> {
+    const res = await this.request('social.recommend', {});
+    if (res.type !== 'social.recommend.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload.recommendations;
   }
 
   /** 按 UID 搜索玩家名片与好友关系 */

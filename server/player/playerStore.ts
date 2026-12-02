@@ -39,6 +39,11 @@ export class PlayerStore {
     return this.onlineByUid.get(uid);
   }
 
+  /** 获取当前全部在线的 Player 列表 */
+  getOnlinePlayers(): Player[] {
+    return Array.from(this.onlineByUid.values());
+  }
+
   get onlineCount(): number {
     return this.onlineByUid.size;
   }

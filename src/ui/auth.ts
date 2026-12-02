@@ -343,6 +343,7 @@ export function bootAuth(loader: GameLoaderController): void {
             : null,
         openLoginGate: () => showGate('login'),
         getSocialList: () => client.getSocialList(),
+        getRecommendedFriends: () => client.getRecommendedFriends(),
         searchPlayer: (uid) => client.searchPlayer(uid),
         sendFriendRequest: (toUid) => client.sendFriendRequest(toUid),
         respondFriendRequest: (fromUid, accept) => client.respondFriendRequest(fromUid, accept),

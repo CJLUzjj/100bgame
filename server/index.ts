@@ -24,6 +24,7 @@ import { handlePing } from './handlers/session.js';
 import {
   handleSocialFriendRemove,
   handleSocialList,
+  handleSocialRecommend,
   handleSocialRequestRespond,
   handleSocialRequestSend,
   handleSocialSearch,
@@ -78,6 +79,7 @@ async function main(): Promise<void> {
     'settings.guide': { requireAuth: true, checkRev: true, handler: handleSettingsGuide },
     'settings.sound': { requireAuth: true, checkRev: true, handler: handleSettingsSound },
     'social.list': { requireAuth: true, handler: handleSocialList },
+    'social.recommend': { requireAuth: true, handler: handleSocialRecommend },
     'social.search': { requireAuth: true, handler: handleSocialSearch },
     'social.request.send': { requireAuth: true, handler: handleSocialRequestSend },
     'social.request.respond': { requireAuth: true, handler: handleSocialRequestRespond },

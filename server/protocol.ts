@@ -143,6 +143,7 @@ export interface SocialListPayload {
   incoming: FriendRequestDTO[];
   outgoing: FriendRequestDTO[];
   recentBroadcasts: WorldBroadcastPayload[];
+  recommendations: PlayerSummaryDTO[];
 }
 
 export interface SocialSearchPayload {
@@ -301,6 +302,8 @@ export interface ClientPayloadMap {
   'social.showcase': {
     uid: number;
   };
+  /** 换一批推荐好友（最多 10 名在线随机玩家，不足从玩家表补齐） */
+  'social.recommend': Record<string, never>;
 }
 
 export type ClientMessageType = keyof ClientPayloadMap;
@@ -388,6 +391,10 @@ export interface ServerPayloadMap {
   };
   /** 社交主页数据返回 */
   'social.list.ok': SocialListPayload;
+  /** 推荐好友列表返回 */
+  'social.recommend.ok': {
+    recommendations: PlayerSummaryDTO[];
+  };
   /** UID 搜索返回 */
   'social.search.ok': SocialSearchPayload;
   /** 好友展柜只读查询返回 */

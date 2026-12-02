@@ -24,7 +24,7 @@ export async function notifyFriendsPresence(
   }
 }
 
-/** 拉取我的名片、好友列表、好友申请以及最近全服欧皇播报 */
+/** 拉取我的名片、好友列表、推荐好友以及最近全服欧皇播报 */
 export const handleSocialList: Handler<'social.list'> = async (ctx, session, _payload, reqId) => {
   const player = session.player!;
   const me = ctx.social.summaryFromOnline(player);
@@ -32,7 +32,10 @@ export const handleSocialList: Handler<'social.list'> = async (ctx, session, _pa
     ctx.social.getFriendUids(player.uid),
     ctx.social.getRequests(player.uid),
   ]);
-  const friendMap = await ctx.social.getPlayerSummaries(friendUids);
+  const [friendMap, recommendations] = await Promise.all([
+    ctx.social.getPlayerSummaries(friendUids),
+    ctx.social.getRecommendedPlayers(player.uid, friendUids, 10),
+  ]);
   const friends = [...friendMap.values()].sort(
     (a, b) => Number(b.online) - Number(a.online) || b.lv - a.lv || a.uid - b.uid,
   );
@@ -44,9 +47,23 @@ export const handleSocialList: Handler<'social.list'> = async (ctx, session, _pa
       incoming: requests.incoming,
       outgoing: requests.outgoing,
       recentBroadcasts: ctx.social.getRecentBroadcasts(),
+      recommendations,
     },
     reqId,
   );
+};
+
+/** 换一批推荐好友（最多 10 名随机在线玩家，不足从玩家表补齐） */
+export const handleSocialRecommend: Handler<'social.recommend'> = async (
+  ctx,
+  session,
+  _payload,
+  reqId,
+) => {
+  const player = session.player!;
+  const friendUids = await ctx.social.getFriendUids(player.uid);
+  const recommendations = await ctx.social.getRecommendedPlayers(player.uid, friendUids, 10);
+  session.send('social.recommend.ok', { recommendations }, reqId);
 };
 
 /** 按 UID 搜索玩家名片与当前好友关系 */
@@ -65,7 +82,7 @@ export const handleSocialSearch: Handler<'social.search'> = async (ctx, session,
   session.send('social.search.ok', { player: target, relation }, reqId);
 };
 
-/** 按 UID 发送好友申请（若对方已申请自己，则直接互加好友） */
+/** 按 UID 添加好友（无需审批，添加后直接双向成为好友） */
 export const handleSocialRequestSend: Handler<'social.request.send'> = async (
   ctx,
   session,
@@ -85,41 +102,29 @@ export const handleSocialRequestSend: Handler<'social.request.send'> = async (
     return;
   }
 
-  const relation = await ctx.social.getRelation(player.uid, toUid);
-  if (relation === 'friend') {
+  if (await ctx.social.areFriends(player.uid, toUid)) {
     session.send('social.ok', { action: 'friend_added', uid: toUid, player: target }, reqId);
     return;
   }
 
-  const myFriends = await ctx.social.getFriendUids(player.uid);
+  const [myFriends, targetFriends] = await Promise.all([
+    ctx.social.getFriendUids(player.uid),
+    ctx.social.getFriendUids(toUid),
+  ]);
   if (myFriends.length >= MAX_FRIENDS) {
     session.sendError('INVALID_INPUT', 'friend list limit reached', reqId);
     return;
   }
-
-  // 对方已经给自己发过申请 -> 直接双向成为好友
-  if (relation === 'incoming') {
-    await ctx.social.addFriendship(player.uid, toUid);
-    const meSummary = ctx.social.summaryFromOnline(player);
-    ctx.sessions.sendToUid(toUid, 'social.event', { kind: 'friend_added', friend: meSummary });
-    session.send('social.ok', { action: 'friend_added', uid: toUid, player: target }, reqId);
-    log.info(`uid=${player.uid} auto-accepted friend request from uid=${toUid}`);
+  if (targetFriends.length >= MAX_FRIENDS) {
+    session.sendError('INVALID_INPUT', 'target friend list limit reached', reqId);
     return;
   }
 
-  if (relation === 'outgoing') {
-    session.send('social.ok', { action: 'request_sent', uid: toUid, player: target }, reqId);
-    return;
-  }
-
-  const createdAt = await ctx.social.createRequest(player.uid, toUid);
+  await ctx.social.addFriendship(player.uid, toUid);
   const meSummary = ctx.social.summaryFromOnline(player);
-  ctx.sessions.sendToUid(toUid, 'social.event', {
-    kind: 'request_received',
-    request: { fromUid: player.uid, toUid, player: meSummary, createdAt },
-  });
-  session.send('social.ok', { action: 'request_sent', uid: toUid, player: target }, reqId);
-  log.info(`uid=${player.uid} sent friend request to uid=${toUid}`);
+  ctx.sessions.sendToUid(toUid, 'social.event', { kind: 'friend_added', friend: meSummary });
+  session.send('social.ok', { action: 'friend_added', uid: toUid, player: target }, reqId);
+  log.info(`uid=${player.uid} added friend uid=${toUid}`);
 };
 
 /** 同意或拒绝收到的好友申请 */

@@ -190,6 +190,66 @@ export class SocialStore {
     return docs.map((d) => (d.uidA === uid ? d.uidB : d.uidA));
   }
 
+  /**
+   * 推荐好友：随机选择最多 `limit`（默认 10）个在线玩家；
+   * 若不足 `limit` 个，则从 MongoDB `players` 集合中随机补齐到 `limit` 个。
+   * 自动排除自己和已是好友的玩家。
+   */
+  async getRecommendedPlayers(
+    selfUid: number,
+    friendUids: number[],
+    limit = 10,
+  ): Promise<PlayerSummaryDTO[]> {
+    const exclude = new Set<number>([selfUid, ...friendUids]);
+    const onlineCandidates = this.players
+      .getOnlinePlayers()
+      .filter((p) => !exclude.has(p.uid));
+
+    for (let i = onlineCandidates.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [onlineCandidates[i], onlineCandidates[j]] = [onlineCandidates[j]!, onlineCandidates[i]!];
+    }
+
+    const picked: PlayerSummaryDTO[] = onlineCandidates
+      .slice(0, limit)
+      .map((p) => this.summaryFromOnline(p));
+
+    const need = limit - picked.length;
+    if (need <= 0) return picked;
+
+    for (const p of picked) exclude.add(p.uid);
+    const excludedUids = Array.from(exclude);
+
+    let offlineDocs: PlayerRecord[] = [];
+    if (typeof this.mongo.players.aggregate === 'function') {
+      offlineDocs = (await this.mongo.players
+        .aggregate<PlayerRecord>([
+          { $match: { uid: { $nin: excludedUids } } },
+          { $sample: { size: need } },
+        ])
+        .toArray()) as PlayerRecord[];
+    } else {
+      const pool = (await this.mongo.players
+        .find({ uid: { $nin: excludedUids } })
+        .limit(Math.max(need * 4, 40))
+        .toArray()) as PlayerRecord[];
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [pool[i], pool[j]] = [pool[j]!, pool[i]!];
+      }
+      offlineDocs = pool.slice(0, need);
+    }
+
+    for (const doc of offlineDocs) {
+      if (exclude.has(doc.uid)) continue;
+      exclude.add(doc.uid);
+      picked.push(summarizeSave(doc.uid, doc.name, doc.saveData ?? null, doc.updatedAt, false));
+      if (picked.length >= limit) break;
+    }
+
+    return picked;
+  }
+
   async areFriends(a: number, b: number): Promise<boolean> {
     const [uidA, uidB] = pair(a, b);
     const doc = await this.mongo.friendships.findOne({ uidA, uidB });
