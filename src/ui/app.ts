@@ -40,6 +40,7 @@ import {
   BASE_GIFT_N,
   baseLeft,
   collectCard,
+  commitSave,
   dayKey,
   drawFromPack,
   drawPackRest,
@@ -60,6 +61,7 @@ import {
   playMode,
   save,
   serializeSave,
+  setOnlineMutationHandler,
   setOnlineSyncHandler,
   SHELF_INTERVAL,
   SHELF_TIER,
@@ -67,7 +69,6 @@ import {
   shelfOf,
   shelfSlot,
   storageIssue,
-  storeSave,
   switchToOfflineSave,
   switchToOnlineSave,
 } from '../core/save';
@@ -626,10 +627,35 @@ export async function bootApp(
       save.favorites.splice(index, 1);
       sfx('unfav');
     }
-    storeSave();
+    commitSave({ type: 'card.favorite', payload: { key, favorite: active } });
     counters();
     return active;
   }
+
+  const cloneLevel = () => ({
+    lv: save.level.lv,
+    charge: save.level.charge,
+    tints: (save.level.tints ?? []).slice(),
+  });
+
+  const clonePending = (p: NonNullable<typeof save.pending>) => ({
+    cards: p.cards.slice(),
+    wishId: p.wishId,
+    queue: p.queue.slice(),
+    pack: p.pack,
+    ...(p.name !== undefined ? { name: p.name } : {}),
+    ...(p.rest
+      ? {
+          rest: p.rest.map((c) => ({
+            key: c.key,
+            wishId: c.wishId,
+            queue: c.queue.slice(),
+            tier: c.tier,
+            ...(c.name !== undefined ? { name: c.name } : {}),
+          })),
+        }
+      : {}),
+  });
 
   function fitCardText(): void {
     const content = card.querySelector<HTMLElement>('.record-content');
@@ -837,15 +863,29 @@ export async function bootApp(
     dialog.close();
   });
 
-  function parkPending(): void {
-    if (!pending || !save.pending) return;
-    (save.parked ??= {})[save.pending.pack ?? 'base:1'] = save.pending;
+  function parkPending(): { key: string; pending: NonNullable<typeof save.pending> } | null {
+    if (!pending || !save.pending) return null;
+    const parkedKey = save.pending.pack ?? 'base:1';
+    const parkedPending = save.pending;
+    (save.parked ??= {})[parkedKey] = parkedPending;
     pending = null;
     save.pending = null;
+    return { key: parkedKey, pending: parkedPending };
   }
 
   function createPending(): void {
-    if (pending && (save.pending?.pack ?? 'base:1') !== save.currentPack) parkPending();
+    if (pending && (save.pending?.pack ?? 'base:1') !== save.currentPack) {
+      const parkedPrev = parkPending();
+      if (parkedPrev) {
+        commitSave({
+          type: 'pack.select',
+          payload: {
+            currentPack: save.currentPack,
+            parked: { key: parkedPrev.key, pending: clonePending(parkedPrev.pending) },
+          },
+        });
+      }
+    }
     if (pending) return;
     const parked = save.parked?.[save.currentPack];
     if (parked) {
@@ -853,7 +893,10 @@ export async function bootApp(
       save.pending = parked;
       pending = savedPending();
       if (parked.name) pastName = parked.name;
-      storeSave();
+      commitSave({
+        type: 'pack.prepare',
+        payload: { pending: clonePending(save.pending), unparkedKey: save.currentPack },
+      });
       counters();
       return;
     }
@@ -867,7 +910,10 @@ export async function bootApp(
         name: pastName,
         rest: [],
       };
-      storeSave();
+      commitSave({
+        type: 'pack.prepare',
+        payload: { pending: clonePending(save.pending) },
+      });
       counters();
       return;
     }
@@ -881,7 +927,10 @@ export async function bootApp(
         name: pastName,
         rest: [],
       };
-      storeSave();
+      commitSave({
+        type: 'pack.prepare',
+        payload: { pending: clonePending(save.pending) },
+      });
       counters();
       return;
     }
@@ -895,7 +944,10 @@ export async function bootApp(
     };
     if (namePackKind() === 'namesake') save.pending.name = pastName;
     save.pending.rest = drawPackRest(pending, next.queue, save.currentPack);
-    storeSave();
+    commitSave({
+      type: 'pack.prepare',
+      payload: { pending: clonePending(save.pending) },
+    });
     counters();
   }
 
@@ -931,7 +983,7 @@ export async function bootApp(
     if (save.guideSeen) return;
     save.guideSeen = true;
     packWrap.classList.add('has-interacted');
-    storeSave();
+    commitSave({ type: 'settings.guide', payload: { guideSeen: true } });
   }
 
   function beginGrip(event: PointerEvent): void {
@@ -1187,16 +1239,35 @@ export async function bootApp(
         : 1;
     const pityProgress = packPityProgress();
     const rest = save.pending?.rest;
+    const prevTrophyDay = save.trophy?.day ?? '';
+    const prevTrophyKinds = new Set(save.trophy?.kinds ?? []);
+    const prevTrophyN: Record<string, number> = { ...(save.trophy?.n ?? {}) };
+    const addedKeys: string[] = [];
+    const addedKeySet = new Set<string>();
+    const cardWishesDelta: Record<string, number | null> = {};
+    let pastLifeDelta: { key: string; name: string } | undefined;
+    let nameOverrideDelta: { key: string; name: string } | undefined;
+
     const collect = (who: PersonSnapshot, queue: string[]) => {
       collectCard(who, queue);
+      const key = personKey(who);
+      if (!addedKeySet.has(key)) {
+        addedKeySet.add(key);
+        addedKeys.push(key);
+      }
+      cardWishesDelta[key] = Object.hasOwn(save.cardWishes, key) ? save.cardWishes[key]! : null;
       advancePackPity(pityProgress, who.tier);
     };
     if (save.pending?.name && packKey.split(':')[0] === 'past') {
-      (save.pastLives ??= {})[personKey(person)] = save.pending.name;
+      const pk = personKey(person);
+      (save.pastLives ??= {})[pk] = save.pending.name;
+      pastLifeDelta = { key: pk, name: save.pending.name };
       pastName = '';
     }
     if (save.pending?.name && packKey.split(':')[0] === 'namesake') {
-      (save.nameOverrides ??= {})[personKey(person)] = save.pending.name;
+      const pk = personKey(person);
+      (save.nameOverrides ??= {})[pk] = save.pending.name;
+      nameOverrideDelta = { key: pk, name: save.pending.name };
       person = { ...person, name: save.pending.name };
       pastName = '';
     }
@@ -1248,7 +1319,53 @@ export async function bootApp(
       const people = [person, ...revealQueue];
       addCharge(people.map((p) => p.tier));
     }
-    storeSave();
+
+    const trophyDeltaN: Record<string, number> = {};
+    let hasTrophyN = false;
+    if (save.trophy?.n) {
+      for (const [k, v] of Object.entries(save.trophy.n)) {
+        if (prevTrophyN[k] !== v) {
+          trophyDeltaN[k] = v;
+          hasTrophyN = true;
+        }
+      }
+    }
+    const addedKinds = (save.trophy?.kinds ?? []).filter((k) => !prevTrophyKinds.has(k));
+    const dayChanged = save.trophy?.day !== undefined && save.trophy.day !== prevTrophyDay;
+    const trophyDelta =
+      dayChanged || addedKinds.length || hasTrophyN
+        ? {
+            ...(dayChanged ? { day: save.trophy!.day } : {}),
+            ...(addedKinds.length ? { addedKinds } : {}),
+            ...(hasTrophyN ? { n: trophyDeltaN } : {}),
+          }
+        : undefined;
+
+    commitSave({
+      type: 'pack.open',
+      payload: {
+        packKey,
+        remainingPackCount: save.packs[packKey] ?? 0,
+        currentPack: save.currentPack,
+        addedKeys,
+        cardWishesDelta,
+        wishHistory: save.wishHistory.slice(),
+        draws: save.draws,
+        drama: {
+          left: save.drama.left.slice(),
+          targets: save.drama.targets.slice(),
+          queue: save.drama.queue.slice(),
+        },
+        pity: { ...save.pity },
+        pitySR: { ...save.pitySR },
+        urPity: save.urPity,
+        level: cloneLevel(),
+        chests: save.chests,
+        ...(pastLifeDelta ? { pastLife: pastLifeDelta } : {}),
+        ...(nameOverrideDelta ? { nameOverride: nameOverrideDelta } : {}),
+        ...(trophyDelta ? { trophyDelta } : {}),
+      },
+    });
     counters();
     const rect = pouch.getBoundingClientRect();
     stage.classList.add('opening');
@@ -1759,7 +1876,7 @@ export async function bootApp(
   });
   byId('soundButton').addEventListener('click', () => {
     save.sound = !save.sound;
-    storeSave();
+    commitSave({ type: 'settings.sound', payload: { sound: save.sound } });
     updateSound();
     counters();
     if (save.sound) sfx('tick');
@@ -1969,7 +2086,15 @@ export async function bootApp(
     if (goldTaken(state)) return;
     state.goldClaimLevel = goldNeed(state);
     save.packs[MARKET_FREE] = (save.packs[MARKET_FREE] ?? 0) + 1;
-    storeSave();
+    commitSave({
+      type: 'market.claim',
+      payload: {
+        kind: 'gold',
+        packKey: MARKET_FREE,
+        packCount: save.packs[MARKET_FREE]!,
+        goldClaimLevel: state.goldClaimLevel,
+      },
+    });
     sfx('claim');
     trophyBump('market');
     const offer = animateMarketClaim(button, SHELF_TIER.gold);
@@ -2011,7 +2136,15 @@ export async function bootApp(
       if (baseLeft(state)) return;
       state.baseAt = Date.now();
       save.packs[BASE_GIFT] = (save.packs[BASE_GIFT] ?? 0) + BASE_GIFT_N;
-      storeSave();
+      commitSave({
+        type: 'market.claim',
+        payload: {
+          kind: 'base',
+          packKey: BASE_GIFT,
+          packCount: save.packs[BASE_GIFT]!,
+          baseAt: state.baseAt,
+        },
+      });
       sfx('claim');
       trophyBump('market');
       const offer = animateMarketClaim(button, 0);
@@ -2033,9 +2166,22 @@ export async function bootApp(
     if (!key || state.claimed.includes(i)) return;
     state.claimed.push(i);
     const k = key.split(':')[0]!;
-    if ((k === 'past' || k === 'namesake') && !save.freeUsed.includes(k)) save.freeUsed.push(k);
+    let freeUsedKind: string | undefined;
+    if ((k === 'past' || k === 'namesake') && !save.freeUsed.includes(k)) {
+      save.freeUsed.push(k);
+      freeUsedKind = k;
+    }
     save.packs[key] = (save.packs[key] ?? 0) + 1;
-    storeSave();
+    commitSave({
+      type: 'market.claim',
+      payload: {
+        kind: 'offer',
+        packKey: key,
+        packCount: save.packs[key]!,
+        offerIndex: i,
+        ...(freeUsedKind ? { freeUsedKind } : {}),
+      },
+    });
     sfx('claim');
     trophyBump('market');
     const offer = animateMarketClaim(button, SHELF_TIER[shelfOf(key)] ?? 0);
@@ -2138,7 +2284,7 @@ export async function bootApp(
       const next = ownedPacks()[0] ?? 'base:1';
       if (next !== save.currentPack) {
         save.currentPack = next;
-        storeSave();
+        commitSave({ type: 'pack.select', payload: { currentPack: save.currentPack } });
       }
     }
     if (pack3d.packKey !== save.currentPack) {
@@ -2228,11 +2374,14 @@ export async function bootApp(
         [...miniPack.items].find((m) => m.canvas === trayCanvas) || { phase: 0, roll: 0 };
       const trayRect = trayCanvas.getBoundingClientRect();
       save.currentPack = key;
-      storeSave();
-      if (pending) {
-        parkPending();
-        storeSave();
-      }
+      const parked = pending ? parkPending() : null;
+      commitSave({
+        type: 'pack.select',
+        payload: {
+          currentPack: key,
+          ...(parked ? { parked: { key: parked.key, pending: clonePending(parked.pending) } } : {}),
+        },
+      });
       const reveal = () => {
         stage.classList.remove('swapping');
         trayCanvas.style.visibility = '';
@@ -2432,12 +2581,23 @@ export async function bootApp(
     const base = loadPerson(key);
     const person = applyWish(base, wish);
     save.keys.push(key);
-    if (wish && wish !== base.wishId) save.cardWishes[key] = wish;
+    const customWish = wish && wish !== base.wishId ? wish : undefined;
+    if (customWish) save.cardWishes[key] = customWish;
     (save.gifted ??= []).push(key);
     today.count++;
     save.trophy!.n.gifts = (save.trophy!.n.gifts ?? 0) + 1;
     addCharge([person.tier]);
-    storeSave();
+    commitSave({
+      type: 'gift.claim',
+      payload: {
+        key,
+        ...(customWish ? { wishId: customWish } : {}),
+        giftDay: { day: today.day, count: today.count },
+        level: cloneLevel(),
+        chests: save.chests,
+        trophyGifts: save.trophy!.n.gifts!,
+      },
+    });
     counters();
     dialog.close();
     revealQueue = [];
@@ -3876,14 +4036,22 @@ export async function bootApp(
     const requestedAt = performance.now();
     setChestLock(true);
     chestUnlaunched = count;
+    const updatedPacks: Record<string, number> = {};
     for (let i = 0; i < count; i++) {
       const key = chestPack();
       save.chests--;
       save.packs[key] = (save.packs[key] ?? 0) + 1;
+      updatedPacks[key] = save.packs[key]!;
       chestIncoming[key] = (chestIncoming[key] ?? 0) + 1;
       chestFx.queue.push({ key, earliest: requestedAt });
     }
-    storeSave();
+    commitSave({
+      type: 'chest.open',
+      payload: {
+        chests: save.chests,
+        updatedPacks,
+      },
+    });
     try {
       renderChest();
       if (pack3d.packKey !== save.currentPack || !save.packs[save.currentPack]) syncCurrentPack();
@@ -3933,10 +4101,12 @@ export async function bootApp(
     if (!trophyReady) return null;
     const states = trophyStates();
     let changed = false;
+    const seenDelta: Record<string, number> = {};
     for (const s of states) {
       const seen = save.trophy!.seen[s.track.id] ?? 0;
       if (s.reached > seen) {
         save.trophy!.seen[s.track.id] = s.reached;
+        seenDelta[s.track.id] = s.reached;
         changed = true;
         if (!quiet) {
           for (let step = seen; step < s.reached; step++) {
@@ -3951,7 +4121,14 @@ export async function bootApp(
       }
     }
     if (changed) {
-      storeSave();
+      commitSave({
+        type: 'trophy.unlock',
+        payload: {
+          seenDelta,
+          level: cloneLevel(),
+          chests: save.chests,
+        },
+      });
       nextBanner();
       flushTrophyExp();
     }
@@ -3961,8 +4138,9 @@ export async function bootApp(
 
   function trophyBump(field: string): void {
     if (!trophyReady) return;
-    save.trophy!.n[field] = tn(field) + 1;
-    storeSave();
+    const value = tn(field) + 1;
+    save.trophy!.n[field] = value;
+    commitSave({ type: 'trophy.bump', payload: { field, value } });
     checkTrophies();
   }
 
@@ -4094,7 +4272,7 @@ export async function bootApp(
   }
   if (!save.sound) {
     save.sound = true;
-    storeSave();
+    commitSave({ type: 'settings.sound', payload: { sound: true } });
     updateSound();
   }
 
@@ -4474,6 +4652,7 @@ export async function bootApp(
     getPlayMode: () => playMode,
     serializeSave,
     setOnlineSyncHandler,
+    setOnlineMutationHandler,
     switchToOfflineSave,
     switchToOnlineSave,
     onSaveReloaded: reloadFromSave,

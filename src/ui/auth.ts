@@ -204,6 +204,10 @@ export function bootAuth(loader: GameLoaderController): void {
   let reconnectDelay = 1200;
   let syncTimer: ReturnType<typeof setTimeout> | null = null;
   let hasUnsyncedChanges = false;
+  let inFlightMutations = 0;
+  let expectedRev = 0;
+  let resyncInFlight = false;
+  let resyncQueued = false;
   let authAttemptSeq = 0;
 
   let pendingEntry: PendingEntry | null = null;
@@ -241,7 +245,7 @@ export function bootAuth(loader: GameLoaderController): void {
     return t('无法连接到服务器，请确认服务端与 MongoDB 已启动，或选择单机模式');
   }
 
-  /* ---------------- 在线存档同步调度 ---------------- */
+  /* ---------------- 在线存档增量 RPC（带版本号校验）与自动全量对齐 ---------------- */
   function clearSyncTimer(): void {
     if (syncTimer !== null) {
       clearTimeout(syncTimer);
@@ -249,21 +253,78 @@ export function bootAuth(loader: GameLoaderController): void {
     }
   }
 
+  /** 版本冲突 / 增量失败 / 断线重连 / 新账号初始化时触发合并全量同步，重新对齐双端状态与 rev */
+  function triggerFullResync(): void {
+    if (!bridge || bridge.getPlayMode() !== 'online') return;
+    if (client.state !== 'open' || !client.player) {
+      hasUnsyncedChanges = true;
+      return;
+    }
+    if (resyncInFlight) {
+      resyncQueued = true;
+      return;
+    }
+    resyncInFlight = true;
+    resyncQueued = false;
+    clearSyncTimer();
+    const latest = bridge.serializeSave();
+    void client
+      .syncSave(latest)
+      .then((serverRev) => {
+        resyncInFlight = false;
+        expectedRev = serverRev;
+        if (resyncQueued) {
+          resyncQueued = false;
+          triggerFullResync();
+          return;
+        }
+        hasUnsyncedChanges = false;
+      })
+      .catch(() => {
+        resyncInFlight = false;
+        hasUnsyncedChanges = true;
+      });
+  }
+
+  function dispatchOnlineMutation(mutation: Parameters<GameClient['sendMutation']>[0]): void {
+    if (!bridge || bridge.getPlayMode() !== 'online') return;
+    if (client.state !== 'open' || !client.player) {
+      hasUnsyncedChanges = true;
+      return;
+    }
+    // 若当前正在全量对齐或存在历史未同步脏变更，直接合并进全量同步，避免发出注定冲突的增量
+    if (resyncInFlight || hasUnsyncedChanges) {
+      hasUnsyncedChanges = true;
+      triggerFullResync();
+      return;
+    }
+    const baseRev = expectedRev;
+    expectedRev = baseRev + 1;
+    inFlightMutations++;
+    void client
+      .sendMutation(mutation, baseRev)
+      .then((serverRev) => {
+        inFlightMutations = Math.max(0, inFlightMutations - 1);
+        if (!resyncInFlight && !hasUnsyncedChanges && serverRev > expectedRev) {
+          expectedRev = serverRev;
+        }
+      })
+      .catch(() => {
+        inFlightMutations = Math.max(0, inFlightMutations - 1);
+        hasUnsyncedChanges = true;
+        // 版本号冲突（VERSION_CONFLICT）或单条增量异常：不等断线，立即自动全量同步对齐
+        if (client.state === 'open' && client.player) {
+          triggerFullResync();
+        }
+      });
+  }
+
   function scheduleOnlineSync(snapshot: Record<string, unknown>): void {
     hasUnsyncedChanges = true;
     clearSyncTimer();
     syncTimer = setTimeout(() => {
       syncTimer = null;
-      if (!bridge || bridge.getPlayMode() !== 'online' || client.state !== 'open' || !client.player) return;
-      const latest = bridge.serializeSave();
-      void client
-        .syncSave(latest)
-        .then(() => {
-          hasUnsyncedChanges = false;
-        })
-        .catch(() => {
-          /* 断线重连后会自动补发最新存档 */
-        });
+      triggerFullResync();
     }, 150);
     void snapshot;
   }
@@ -273,17 +334,19 @@ export function bootAuth(loader: GameLoaderController): void {
     if (!syncHandlerBound) {
       syncHandlerBound = true;
       readyBridge.setOnlineSyncHandler(scheduleOnlineSync);
+      readyBridge.setOnlineMutationHandler(dispatchOnlineMutation);
     }
     return readyBridge;
   }
 
   if (bridge) bindBridge(bridge);
 
-  // 浏览器标签页关闭、刷新或切换后台时立即投递最新存档帧，确保服务端断线时把最新进度写入 MongoDB
+  // 页面卸载/关闭/切后台时：仅在仍有未确认的增量或离线脏变更时投递一次兜底全量帧
   const flushBeforeOffline = (): void => {
     if (!bridge || bridge.getPlayMode() !== 'online') return;
+    const needFlush = hasUnsyncedChanges || inFlightMutations > 0 || resyncInFlight || syncTimer !== null;
     clearSyncTimer();
-    if (client.state === 'open' && client.player) {
+    if (needFlush && client.state === 'open' && client.player) {
       client.flushSaveImmediate(bridge.serializeSave());
       hasUnsyncedChanges = false;
     }
@@ -291,7 +354,12 @@ export function bootAuth(loader: GameLoaderController): void {
   window.addEventListener('pagehide', flushBeforeOffline);
   window.addEventListener('beforeunload', flushBeforeOffline);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && bridge && bridge.getPlayMode() === 'online' && hasUnsyncedChanges) {
+    if (
+      document.hidden &&
+      bridge &&
+      bridge.getPlayMode() === 'online' &&
+      (hasUnsyncedChanges || inFlightMutations > 0 || resyncInFlight)
+    ) {
       flushBeforeOffline();
     }
   });
@@ -617,6 +685,9 @@ export function bootAuth(loader: GameLoaderController): void {
   function commitEntry(readyBridge: GameRuntimeBridge, entry: PendingEntry): void {
     bindBridge(readyBridge);
     if (entry.mode === 'offline') {
+      expectedRev = 0;
+      resyncInFlight = false;
+      resyncQueued = false;
       readyBridge.switchToOfflineSave();
       readyBridge.onSaveReloaded();
       hideGate();
@@ -624,18 +695,21 @@ export function bootAuth(loader: GameLoaderController): void {
     }
 
     const { res, isReconnect } = entry;
+    resyncInFlight = false;
+    resyncQueued = false;
     if (isReconnect && readyBridge.getPlayMode() === 'online' && hasUnsyncedChanges) {
-      // 断线短暂重连期间若玩家本地产生了新进度，立即向服务器补发同步
-      void client.syncSave(readyBridge.serializeSave()).then(() => {
-        hasUnsyncedChanges = false;
-      });
+      // 断线短暂重连期间若玩家本地产生了新进度，立即通过全量同步重新对齐状态与 rev
+      expectedRev = res.player.rev ?? 0;
+      triggerFullResync();
     } else {
-      // 登录时读档：用服务端从 MongoDB 读取的存档刷新本地运行时
+      // 登录时读档：用服务端从 MongoDB 读取的存档与版本号刷新本地运行时
+      expectedRev = res.player.rev ?? 0;
       const isNewAccount = readyBridge.switchToOnlineSave(res.player.saveData);
+      hasUnsyncedChanges = isNewAccount;
       readyBridge.onSaveReloaded();
       if (isNewAccount) {
-        // 新注册账号将初始化后的初始存档同步到服务端会话内存，保证下线即可落盘
-        void client.syncSave(readyBridge.serializeSave()).catch(() => undefined);
+        // 新注册账号将初始化后的初始存档同步到服务端会话内存，对齐基线 rev
+        triggerFullResync();
       }
     }
     hideGate();
@@ -677,6 +751,9 @@ export function bootAuth(loader: GameLoaderController): void {
     stopReconnect();
     clearSyncTimer();
     hasUnsyncedChanges = false;
+    resyncInFlight = false;
+    resyncQueued = false;
+    expectedRev = 0;
     local.set(LAST_MODE_KEY, 'offline');
     if (client.state === 'open' && !client.player) {
       client.close();

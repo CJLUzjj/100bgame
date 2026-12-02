@@ -25,13 +25,15 @@ export type Handler<K extends ClientMessageType> = (
 interface Route<K extends ClientMessageType> {
   /** 是否要求会话已登录（已绑定 Player） */
   requireAuth: boolean;
+  /** 是否在执行前校验客户端传入的 baseRev 是否与服务端 player.rev 一致 */
+  checkRev?: boolean;
   handler: Handler<K>;
 }
 
 export type RouteTable = { [K in ClientMessageType]: Route<K> };
 
 /**
- * 消息路由：按 `type` 分发到处理器，统一处理鉴权与异常。
+ * 消息路由：按 `type` 分发到处理器，统一处理鉴权、增量版本号校验与异常。
  */
 export class Router {
   constructor(
@@ -48,6 +50,20 @@ export class Router {
     if (route.requireAuth && !session.player) {
       session.sendError('UNAUTHORIZED', 'login required', msg.reqId);
       return;
+    }
+    if (route.checkRev && session.player && msg.baseRev !== undefined) {
+      if (msg.baseRev !== session.player.rev) {
+        session.send(
+          'error',
+          {
+            code: 'VERSION_CONFLICT',
+            message: `version conflict: expected baseRev=${session.player.rev}, got ${msg.baseRev}`,
+            serverRev: session.player.rev,
+          },
+          msg.reqId,
+        );
+        return;
+      }
     }
     try {
       await route.handler(this.ctx, session, msg.payload as never, msg.reqId);

@@ -5,7 +5,21 @@ import { AccountStore } from './account/accountStore.js';
 import { config, redactMongoUri } from './config.js';
 import { MongoDatabase } from './db/mongo.js';
 import { handleLogin, handleLogout, handleRegister, handleResume } from './handlers/auth.js';
-import { handlePlayerSync } from './handlers/player.js';
+import {
+  handleCardFavorite,
+  handleChestOpen,
+  handleGiftClaim,
+  handleMarketClaim,
+  handleMarketRestock,
+  handlePackOpen,
+  handlePackPrepare,
+  handlePackSelect,
+  handlePlayerSync,
+  handleSettingsGuide,
+  handleSettingsSound,
+  handleTrophyBump,
+  handleTrophyUnlock,
+} from './handlers/player.js';
 import { handlePing } from './handlers/session.js';
 import { createLogger } from './logger.js';
 import { PlayerStore } from './player/playerStore.js';
@@ -39,6 +53,18 @@ async function main(): Promise<void> {
     'auth.resume': { requireAuth: false, handler: handleResume },
     'auth.logout': { requireAuth: true, handler: handleLogout },
     'player.sync': { requireAuth: true, handler: handlePlayerSync },
+    'pack.prepare': { requireAuth: true, checkRev: true, handler: handlePackPrepare },
+    'pack.open': { requireAuth: true, checkRev: true, handler: handlePackOpen },
+    'pack.select': { requireAuth: true, checkRev: true, handler: handlePackSelect },
+    'chest.open': { requireAuth: true, checkRev: true, handler: handleChestOpen },
+    'card.favorite': { requireAuth: true, checkRev: true, handler: handleCardFavorite },
+    'gift.claim': { requireAuth: true, checkRev: true, handler: handleGiftClaim },
+    'market.restock': { requireAuth: true, checkRev: true, handler: handleMarketRestock },
+    'market.claim': { requireAuth: true, checkRev: true, handler: handleMarketClaim },
+    'trophy.unlock': { requireAuth: true, checkRev: true, handler: handleTrophyUnlock },
+    'trophy.bump': { requireAuth: true, checkRev: true, handler: handleTrophyBump },
+    'settings.guide': { requireAuth: true, checkRev: true, handler: handleSettingsGuide },
+    'settings.sound': { requireAuth: true, checkRev: true, handler: handleSettingsSound },
   });
 
   // HTTP 服务：提供健康检查，并承载 WebSocket 升级

@@ -7,6 +7,7 @@ import type {
   ClientMessageType,
   ClientPayloadMap,
   ErrorCode,
+  IncrementalMutation,
   PlayerDTO,
   ServerEnvelope,
   ServerMessageType,
@@ -17,6 +18,7 @@ export class GameClientError extends Error {
   constructor(
     readonly code: ErrorCode | 'DISCONNECTED' | 'TIMEOUT',
     message: string,
+    readonly serverRev?: number,
   ) {
     super(message);
     this.name = 'GameClientError';
@@ -164,9 +166,16 @@ export class GameClient {
     return () => this.closeListeners.delete(fn);
   }
 
-  /** 在线期间向服务器同步最新存档状态 */
-  async syncSave(saveData: Record<string, unknown>): Promise<void> {
-    await this.request('player.sync', { saveData });
+  /** 在线期间发送单个业务触发点的增量同步 RPC（携带 baseRev 进行版本校验），返回服务端最新 rev */
+  async sendMutation(mutation: IncrementalMutation, baseRev?: number): Promise<number> {
+    const res = await this.request(mutation.type, mutation.payload as never, baseRev);
+    return res.type === 'player.synced' ? res.payload.rev : (baseRev ?? 0) + 1;
+  }
+
+  /** 在线期间向服务器全量同步存档状态（新账号初始化 / 版本冲突修复 / 断线重连补齐），返回服务端最新 rev */
+  async syncSave(saveData: Record<string, unknown>): Promise<number> {
+    const res = await this.request('player.sync', { saveData });
+    return res.type === 'player.synced' ? res.payload.rev : 0;
   }
 
   /** 页面卸载/关闭前同步投递最新存档帧（无需等待响应，服务端在断线存档前串行消费） */
@@ -194,7 +203,11 @@ export class GameClient {
   }
 
   /** 发送请求并等待带相同 reqId 的响应；收到 `error` 时以 GameClientError reject */
-  request<K extends ClientMessageType>(type: K, payload: ClientPayloadMap[K]): Promise<ServerEnvelope> {
+  request<K extends ClientMessageType>(
+    type: K,
+    payload: ClientPayloadMap[K],
+    baseRev?: number,
+  ): Promise<ServerEnvelope> {
     const ws = this.ws;
     if (!ws || this.state !== 'open') {
       return Promise.reject(new GameClientError('DISCONNECTED', 'not connected'));
@@ -206,7 +219,14 @@ export class GameClient {
         reject(new GameClientError('TIMEOUT', `request ${type} timed out`));
       }, this.requestTimeoutMs);
       this.pending.set(reqId, { resolve, reject, timer });
-      ws.send(JSON.stringify({ type, reqId, payload }));
+      ws.send(
+        JSON.stringify({
+          type,
+          reqId,
+          ...(baseRev !== undefined ? { baseRev } : {}),
+          payload,
+        }),
+      );
     });
   }
 
@@ -224,8 +244,11 @@ export class GameClient {
       if (p) {
         this.pending.delete(msg.reqId);
         clearTimeout(p.timer);
-        if (msg.type === 'error') p.reject(new GameClientError(msg.payload.code, msg.payload.message));
-        else p.resolve(msg);
+        if (msg.type === 'error') {
+          p.reject(new GameClientError(msg.payload.code, msg.payload.message, msg.payload.serverRev));
+        } else {
+          p.resolve(msg);
+        }
       }
     }
     if (msg.type === 'session.kicked') {

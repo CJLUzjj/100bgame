@@ -3,7 +3,9 @@
  *
  * 所有消息均采用统一的 JSON 信封格式：
  * - 客户端请求可携带可选 `reqId`，服务端响应会原样回传 `reqId` 以便请求-响应配对；
- * - 服务端主动推送事件（如 `session.welcome`、`session.kicked`）不含 `reqId`。
+ * - 服务端主动推送事件（如 `session.welcome`、`session.kicked`）不含 `reqId`；
+ * - 在线游玩期间每个业务触发点均通过各自独立的增量 RPC 只上报变更字段，
+ *   全量 `player.sync` 仅用于新账号初始化、断线重连补齐或兜底同步。
  */
 
 export interface PlayerDTO {
@@ -13,6 +15,63 @@ export interface PlayerDTO {
   name: string;
   /** 玩家云端存档数据（新注册尚未产生存档时为 null） */
   saveData: Record<string, unknown> | null;
+  /** 服务端存档版本号（每次全量或增量同步单调递增，用于增量版本一致性校验） */
+  rev: number;
+}
+
+/* ===================== 增量 RPC 共享数据结构 ===================== */
+
+export interface PendingCardRefDTO {
+  key: string;
+  wishId: number;
+  queue: string[];
+  tier: number;
+  name?: string;
+}
+
+export interface PendingPackDTO {
+  cards: string[];
+  wishId: number;
+  queue: string[];
+  pack: string;
+  name?: string;
+  rest?: PendingCardRefDTO[];
+}
+
+export interface PityDTO {
+  off: boolean;
+  boost: number;
+}
+
+export interface DramaDTO {
+  left: number[];
+  targets: number[];
+  queue: string[];
+}
+
+export interface LevelDTO {
+  lv: number;
+  charge: number;
+  tints: number[];
+}
+
+export interface MarketDTO {
+  slot: string;
+  offers: string[];
+  claimed: number[];
+  goldClaimLevel: number;
+  baseAt: number;
+}
+
+export interface GiftDayDTO {
+  day: string;
+  count: number;
+}
+
+export interface TrophyPackDeltaDTO {
+  day?: string;
+  addedKinds?: string[];
+  n?: Record<string, number>;
 }
 
 /* ===================== Client -> Server 请求负载 ===================== */
@@ -41,18 +100,128 @@ export interface ClientPayloadMap {
   'auth.logout': {
     saveData?: Record<string, unknown>;
   };
-  /** 在线期间同步玩家最新存档到服务器内存（下线/断线/登出时落盘 MongoDB） */
+  /** 全量存档同步（新账号初始化 / 断线重连补齐 / 兜底） */
   'player.sync': {
     saveData: Record<string, unknown>;
+  };
+
+  /* ---------- 各业务触发点的独立增量 RPC ---------- */
+
+  /** 生成待开卡包 / 从暂存恢复待开卡包 */
+  'pack.prepare': {
+    pending: PendingPackDTO;
+    unparkedKey?: string;
+  };
+  /** 开启卡包 / 抽卡（单包或基础包全部开启）：仅上报本包新增卡片与增量状态 */
+  'pack.open': {
+    packKey: string;
+    remainingPackCount: number;
+    currentPack: string;
+    addedKeys: string[];
+    cardWishesDelta: Record<string, number | null>;
+    wishHistory: number[];
+    draws: number;
+    drama: DramaDTO;
+    pity: PityDTO;
+    pitySR: PityDTO;
+    urPity: number;
+    level: LevelDTO;
+    chests: number;
+    pastLife?: { key: string; name: string };
+    nameOverride?: { key: string; name: string };
+    trophyDelta?: TrophyPackDeltaDTO;
+  };
+  /** 切换当前卡包（可选同时暂存旧的待开包） */
+  'pack.select': {
+    currentPack: string;
+    parked?: {
+      key: string;
+      pending: PendingPackDTO;
+    };
+  };
+  /** 开启升级宝箱获得卡包 */
+  'chest.open': {
+    chests: number;
+    updatedPacks: Record<string, number>;
+  };
+  /** 收藏 / 取消收藏单张卡片 */
+  'card.favorite': {
+    key: string;
+    favorite: boolean;
+  };
+  /** 领取他人分享的礼物卡 */
+  'gift.claim': {
+    key: string;
+    wishId?: number;
+    giftDay: GiftDayDTO;
+    level: LevelDTO;
+    chests: number;
+    trophyGifts: number;
+  };
+  /** 市场货架定时刷新 */
+  'market.restock': {
+    market: MarketDTO;
+  };
+  /** 市场领取卡包（免费黄金包 / 冷却基础包 / 货架常规包） */
+  'market.claim': {
+    kind: 'gold' | 'base' | 'offer';
+    packKey: string;
+    packCount: number;
+    goldClaimLevel?: number;
+    baseAt?: number;
+    offerIndex?: number;
+    freeUsedKind?: string;
+  };
+  /** 奖杯达成解锁（含奖杯升级经验与宝箱） */
+  'trophy.unlock': {
+    seenDelta: Record<string, number>;
+    level: LevelDTO;
+    chests: number;
+  };
+  /** 奖杯单项计数递增（如分享次数、市场领包次数） */
+  'trophy.bump': {
+    field: string;
+    value: number;
+  };
+  /** 标记首次开包引导已读 */
+  'settings.guide': {
+    guideSeen: boolean;
+  };
+  /** 切换音效开关 */
+  'settings.sound': {
+    sound: boolean;
   };
 }
 
 export type ClientMessageType = keyof ClientPayloadMap;
 
+export type IncrementalRpcType =
+  | 'pack.prepare'
+  | 'pack.open'
+  | 'pack.select'
+  | 'chest.open'
+  | 'card.favorite'
+  | 'gift.claim'
+  | 'market.restock'
+  | 'market.claim'
+  | 'trophy.unlock'
+  | 'trophy.bump'
+  | 'settings.guide'
+  | 'settings.sound';
+
+export type IncrementalMutation = {
+  [K in IncrementalRpcType]: {
+    type: K;
+    payload: ClientPayloadMap[K];
+  };
+}[IncrementalRpcType];
+
 export type ClientEnvelope<T extends ClientMessageType = ClientMessageType> = {
   [K in ClientMessageType]: {
     type: K;
     reqId?: string;
+    /** 增量 RPC 携带的客户端期望服务端版本号（与服务端 player.rev 不一致时触发 VERSION_CONFLICT） */
+    baseRev?: number;
     payload: ClientPayloadMap[K];
   };
 }[T];
@@ -67,6 +236,7 @@ export type ErrorCode =
   | 'INVALID_CREDENTIALS'
   | 'UNAUTHORIZED'
   | 'RATE_LIMITED'
+  | 'VERSION_CONFLICT'
   | 'INTERNAL_ERROR';
 
 export interface AuthSuccessPayload {
@@ -99,14 +269,18 @@ export interface ServerPayloadMap {
   'auth.loggedOut': {
     sessionId: string;
   };
-  /** 存档状态已同步到服务器会话内存 */
+  /** 存档状态（全量或增量）已同步到服务器会话内存 */
   'player.synced': {
     updatedAt: number;
+    rev: number;
+    action?: IncrementalRpcType | 'player.sync';
   };
   /** 统一错误响应 */
   error: {
     code: ErrorCode;
     message: string;
+    /** VERSION_CONFLICT 时返回服务端当前版本号 */
+    serverRev?: number;
   };
 }
 
@@ -130,6 +304,12 @@ export function parseClientEnvelope(raw: string): ClientEnvelope | null {
     const obj = parsed as Record<string, unknown>;
     if (typeof obj.type !== 'string') return null;
     if (obj.reqId !== undefined && typeof obj.reqId !== 'string') return null;
+    if (
+      obj.baseRev !== undefined &&
+      (typeof obj.baseRev !== 'number' || !Number.isSafeInteger(obj.baseRev) || obj.baseRev < 0)
+    ) {
+      return null;
+    }
     const payload =
       obj.payload && typeof obj.payload === 'object' && !Array.isArray(obj.payload)
         ? (obj.payload as Record<string, unknown>)
@@ -137,6 +317,7 @@ export function parseClientEnvelope(raw: string): ClientEnvelope | null {
     return {
       type: obj.type as ClientMessageType,
       ...(obj.reqId !== undefined ? { reqId: obj.reqId } : {}),
+      ...(obj.baseRev !== undefined ? { baseRev: obj.baseRev } : {}),
       payload: payload as never,
     };
   } catch {

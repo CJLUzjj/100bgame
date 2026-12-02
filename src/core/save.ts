@@ -1,3 +1,4 @@
+import type { IncrementalMutation } from '../../server/protocol.ts';
 import type {
   Identity,
   MarketState,
@@ -84,11 +85,18 @@ function readUrPity(value: unknown, keys: string[], gifted: string[]): number {
 export type GamePlayMode = 'offline' | 'online';
 export let playMode: GamePlayMode = 'offline';
 let onlineSyncHandler: ((snapshot: Record<string, unknown>) => void) | null = null;
+let onlineMutationHandler: ((mutation: IncrementalMutation) => void) | null = null;
 
 export function setOnlineSyncHandler(
   handler: ((snapshot: Record<string, unknown>) => void) | null,
 ): void {
   onlineSyncHandler = handler;
+}
+
+export function setOnlineMutationHandler(
+  handler: ((mutation: IncrementalMutation) => void) | null,
+): void {
+  onlineMutationHandler = handler;
 }
 
 export function freshSave(): SaveData {
@@ -360,18 +368,36 @@ export function switchToOnlineSave(remoteSave: Record<string, unknown> | null | 
   return isNew;
 }
 
-export function storeSave(): void {
-  if (playMode === 'online') {
-    storageIssue = false;
-    onlineSyncHandler?.(serializeSave());
-    return;
-  }
+function writeOfflineSave(): void {
   try {
     localStorage.setItem(STORE, JSON.stringify(save));
     storageIssue = false;
   } catch {
     storageIssue = true;
   }
+}
+
+/** 提交单个触发点的存档变更：单机写 localStorage，在线按对应独立增量 RPC 上报 */
+export function commitSave(mutation: IncrementalMutation): void {
+  if (playMode === 'online') {
+    storageIssue = false;
+    if (onlineMutationHandler) {
+      onlineMutationHandler(mutation);
+      return;
+    }
+    onlineSyncHandler?.(serializeSave());
+    return;
+  }
+  writeOfflineSave();
+}
+
+export function storeSave(): void {
+  if (playMode === 'online') {
+    storageIssue = false;
+    onlineSyncHandler?.(serializeSave());
+    return;
+  }
+  writeOfflineSave();
 }
 
 export function applyLevel(): void {
@@ -823,7 +849,18 @@ export function marketState(now = Date.now()): MarketState {
   if (m.slot !== slot || m.offers.length !== 6) {
     m.slot = slot;
     restock(m);
-    storeSave();
+    commitSave({
+      type: 'market.restock',
+      payload: {
+        market: {
+          slot: m.slot,
+          offers: m.offers.slice(),
+          claimed: m.claimed.slice(),
+          goldClaimLevel: m.goldClaimLevel,
+          baseAt: m.baseAt,
+        },
+      },
+    });
   }
   return m;
 }

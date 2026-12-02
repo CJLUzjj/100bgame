@@ -13,6 +13,8 @@ export interface PlayerRecord {
   name: string;
   /** 游戏完整存档（SaveData JSON 对象；新注册尚未存档时为 null） */
   saveData: Record<string, unknown> | null;
+  /** 存档版本号（旧文档无此字段时默认为 0） */
+  rev?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -49,6 +51,7 @@ export class PlayerStore {
       uid: account.uid,
       name: account.playerName,
       saveData: null,
+      rev: 0,
       createdAt: now,
       updatedAt: now,
     };
@@ -58,7 +61,7 @@ export class PlayerStore {
       { upsert: true },
     );
     log.info(`initialized player record uid=${account.uid} (${account.playerName})`);
-    return new Player(account.uid, account.playerName, null, now);
+    return new Player(account.uid, account.playerName, null, now, 0);
   }
 
   /** 登录/恢复会话时按 uid 从 MongoDB 读取玩家存档 */
@@ -69,10 +72,11 @@ export class PlayerStore {
       return this.createForAccount(account);
     }
     const name = account.playerName || doc.name;
+    const rev = typeof doc.rev === 'number' && Number.isSafeInteger(doc.rev) && doc.rev >= 0 ? doc.rev : 0;
     log.info(
-      `loaded player save uid=${account.uid} (${name}, hasSave=${doc.saveData !== null})`,
+      `loaded player save uid=${account.uid} (${name}, hasSave=${doc.saveData !== null}, rev=${rev})`,
     );
-    return new Player(account.uid, name, doc.saveData ?? null, doc.updatedAt);
+    return new Player(account.uid, name, doc.saveData ?? null, doc.updatedAt, rev);
   }
 
   /** 标记玩家上线并加入 uid 索引表 */
@@ -117,6 +121,7 @@ export class PlayerStore {
     const prev = this.writeChains.get(uid) ?? Promise.resolve();
     const snapshot = player.saveData;
     const name = player.name;
+    const rev = player.rev;
     const now = Date.now();
 
     const next = prev
@@ -128,6 +133,7 @@ export class PlayerStore {
             $set: {
               name,
               saveData: snapshot,
+              rev,
               updatedAt: now,
             },
             $setOnInsert: {
@@ -137,7 +143,9 @@ export class PlayerStore {
           { upsert: true },
         );
         player.dirty = false;
-        log.info(`saved player uid=${uid} (${name}) on ${reason} (hasSave=${snapshot !== null})`);
+        log.info(
+          `saved player uid=${uid} (${name}) on ${reason} (hasSave=${snapshot !== null}, rev=${rev})`,
+        );
       })
       .catch((err: unknown) => {
         log.error(`failed to save player uid=${uid} on ${reason}`, err);

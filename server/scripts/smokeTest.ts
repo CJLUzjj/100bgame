@@ -48,9 +48,15 @@ class TestClient {
     });
   }
 
-  req<K extends ClientMessageType>(type: K, payload: ClientPayloadMap[K]): Promise<ServerEnvelope> {
+  req<K extends ClientMessageType>(
+    type: K,
+    payload: ClientPayloadMap[K],
+    baseRev?: number,
+  ): Promise<ServerEnvelope> {
     const reqId = `t${++this.seq}`;
-    this.ws.send(JSON.stringify({ type, reqId, payload }));
+    this.ws.send(
+      JSON.stringify({ type, reqId, ...(baseRev !== undefined ? { baseRev } : {}), payload }),
+    );
     return this.next((m) => m.reqId === reqId);
   }
 
@@ -102,11 +108,52 @@ async function run(): Promise<void> {
     reg,
   );
 
-  // 在线同步存档
+  // 在线全量初始化 + 增量 RPC 同步验证
   const synced = await a.req('player.sync', {
-    saveData: { draws: 7, keys: ['1:24'], level: { lv: 2, charge: 3, tints: [1, 1, 1] } },
+    saveData: { draws: 6, keys: ['1:24'], favorites: [], packs: { 'base:1': 5 }, level: { lv: 2, charge: 2, tints: [1, 1] }, chests: 0 },
   });
   check('player.sync -> player.synced', synced.type === 'player.synced' && synced.payload.updatedAt > 0, synced);
+
+  const openRes = await a.req(
+    'pack.open',
+    {
+      packKey: 'base:1',
+      remainingPackCount: 4,
+      currentPack: 'base:1',
+      addedKeys: ['99:120'],
+      cardWishesDelta: { '99:120': 12 },
+      wishHistory: [12],
+      draws: 7,
+      drama: { left: [3], targets: [1], queue: [] },
+      pity: { off: false, boost: 0.1 },
+      pitySR: { off: false, boost: 0 },
+      urPity: 1,
+      level: { lv: 2, charge: 3, tints: [1, 1, 1] },
+      chests: 0,
+    },
+    1,
+  );
+  check(
+    'pack.open -> player.synced (incremental rev=2)',
+    openRes.type === 'player.synced' && openRes.payload.action === 'pack.open' && openRes.payload.rev === 2,
+    openRes,
+  );
+
+  const conflict = await a.req('card.favorite', { key: '99:120', favorite: true }, 0);
+  check(
+    'stale baseRev -> VERSION_CONFLICT with serverRev=2',
+    conflict.type === 'error' &&
+      conflict.payload.code === 'VERSION_CONFLICT' &&
+      conflict.payload.serverRev === 2,
+    conflict,
+  );
+
+  const favRes = await a.req('card.favorite', { key: '99:120', favorite: true }, 2);
+  check(
+    'card.favorite -> player.synced (incremental rev=3)',
+    favRes.type === 'player.synced' && favRes.payload.action === 'card.favorite' && favRes.payload.rev === 3,
+    favRes,
+  );
 
   // 第二个账号注册：验证 uid 自增
   const a2 = await TestClient.open();
