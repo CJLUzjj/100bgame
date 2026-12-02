@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { createServer, type IncomingMessage } from 'node:http';
-import { resolve, sep } from 'node:path';
+import { readFile, stat } from 'node:fs/promises';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { extname, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 import { config, redactMongoUri, reloadServerConfig } from './config.js';
@@ -13,6 +14,97 @@ import { CloseCode, SessionManager } from './session.js';
 
 const log = createLogger('server');
 const HOT_BUNDLE_DIR = resolve(import.meta.dirname, '..', 'dist-server', 'hot');
+const DIST_DIR = resolve(import.meta.dirname, '..', 'dist');
+
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.txt': 'text/plain; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
+  '.wasm': 'application/wasm',
+};
+
+async function serveStatic(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405).end();
+    return;
+  }
+
+  const rawPathname = (req.url ?? '/').split('?')[0] || '/';
+  let decodedPath: string;
+  try {
+    decodedPath = decodeURIComponent(rawPathname);
+  } catch {
+    res.writeHead(400).end();
+    return;
+  }
+  if (decodedPath.includes('\0')) {
+    res.writeHead(400).end();
+    return;
+  }
+
+  const relPath = decodedPath.replace(/^\/+/, '');
+  let filePath = resolve(DIST_DIR, relPath || 'index.html');
+  if (filePath !== DIST_DIR && !filePath.startsWith(`${DIST_DIR}${sep}`)) {
+    res.writeHead(403).end();
+    return;
+  }
+
+  try {
+    let st = await stat(filePath);
+    if (st.isDirectory()) {
+      filePath = resolve(filePath, 'index.html');
+      st = await stat(filePath);
+    }
+    if (!st.isFile()) {
+      res.writeHead(404).end();
+      return;
+    }
+
+    const ext = extname(filePath).toLowerCase();
+    const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
+    const cacheControl = decodedPath.startsWith('/assets/')
+      ? 'public, max-age=31536000, immutable'
+      : ext === '.html'
+        ? 'no-cache'
+        : 'public, max-age=3600';
+
+    if (req.method === 'HEAD') {
+      res.writeHead(200, {
+        'content-type': contentType,
+        'content-length': String(st.size),
+        'cache-control': cacheControl,
+      });
+      res.end();
+      return;
+    }
+
+    const data = await readFile(filePath);
+    res.writeHead(200, {
+      'content-type': contentType,
+      'content-length': String(data.byteLength),
+      'cache-control': cacheControl,
+    });
+    res.end(data);
+  } catch {
+    res.writeHead(404).end();
+  }
+}
 
 function isLoopbackRequest(req: IncomingMessage): boolean {
   // 拒绝经过反向代理转发的请求，仅允许本机直连
@@ -163,7 +255,7 @@ async function main(): Promise<void> {
     }
   };
 
-  // HTTP 服务：提供健康检查、本机管理热更新端点，并承载 WebSocket 升级
+  // HTTP 服务：提供健康检查、本机管理热更新端点、dist/ 静态资源托管，并承载 WebSocket 升级
   const http = createServer((req, res) => {
     if (req.url === '/health' && req.method === 'GET') {
       void hot.accountStore
@@ -226,7 +318,7 @@ async function main(): Promise<void> {
       return;
     }
 
-    res.writeHead(404).end();
+    void serveStatic(req, res);
   });
 
   const wss = new WebSocketServer({ server: http, path: config.wsPath, maxPayload: config.maxPayloadBytes });
