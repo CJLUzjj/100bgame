@@ -4,6 +4,7 @@ import { createLogger } from './logger.js';
 import type { PlayerStore } from './player/playerStore.js';
 import type { ClientEnvelope, ClientMessageType, ClientPayloadMap } from './protocol.js';
 import type { Session, SessionManager } from './session.js';
+import type { SocialStore } from './social/socialStore.js';
 
 const log = createLogger('router');
 
@@ -13,6 +14,7 @@ export interface ServerContext {
   sessions: SessionManager;
   accounts: AccountService;
   players: PlayerStore;
+  social: SocialStore;
 }
 
 export type Handler<K extends ClientMessageType> = (

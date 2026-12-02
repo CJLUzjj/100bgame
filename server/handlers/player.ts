@@ -225,8 +225,8 @@ export const handlePackPrepare: Handler<'pack.prepare'> = (_ctx, session, payloa
   ack(session, player, 'pack.prepare', reqId);
 };
 
-/** 2. 开包 / 抽卡增量同步（仅同步本包新增卡片与变动字段，不传输完整图鉴） */
-export const handlePackOpen: Handler<'pack.open'> = (_ctx, session, payload, reqId) => {
+/** 2. 开包 / 抽卡增量同步（仅同步本包新增卡片与变动字段，不传输完整图鉴；若抽到 UR 则触发全服欧皇播报） */
+export const handlePackOpen: Handler<'pack.open'> = (ctx, session, payload, reqId) => {
   const player = requirePlayer(session, reqId);
   if (!player) return;
   if (
@@ -349,6 +349,49 @@ export const handlePackOpen: Handler<'pack.open'> = (_ctx, session, payload, req
     }
   });
   ack(session, player, 'pack.open', reqId);
+
+  // 全服欧皇播报：仅对本次新增的 UR（tier === 4）卡片广播给所有在线已登录玩家
+  if (ctx.social && ctx.sessions && Array.isArray(payload.highlights) && payload.highlights.length > 0) {
+    const addedSet = new Set(payload.addedKeys);
+    const now = Date.now();
+    let sent = 0;
+    for (const h of payload.highlights) {
+      if (sent >= 3) break;
+      if (
+        !isPlainObject(h) ||
+        !isString(h.key, 64) ||
+        !addedSet.has(h.key) ||
+        h.tier !== 4 ||
+        !isNonNegInt(h.score) ||
+        !isString(h.name, 48) ||
+        typeof h.role !== 'string' ||
+        h.role.length > 48 ||
+        typeof h.historical !== 'boolean'
+      ) {
+        continue;
+      }
+      const wishId =
+        typeof h.wishId === 'number' && Number.isSafeInteger(h.wishId) && h.wishId > 0
+          ? h.wishId
+          : undefined;
+      const item = {
+        id: `${now}-${player.uid}-${sent}`,
+        uid: player.uid,
+        playerName: player.name,
+        key: h.key,
+        ...(wishId !== undefined ? { wishId } : {}),
+        tier: h.tier,
+        score: h.score,
+        cardName: h.name,
+        role: h.role,
+        historical: h.historical,
+        at: now,
+      };
+      ctx.social.addBroadcast(item);
+      ctx.sessions.broadcastAuthenticated('world.broadcast', item);
+      sent++;
+    }
+  }
 };
 
 /** 3. 切换当前卡包（可选同时暂存旧待开卡包） */

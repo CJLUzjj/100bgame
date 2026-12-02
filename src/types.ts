@@ -346,5 +346,5 @@ export interface I18nPack {
   post?: (text: string) => string;
 }
 
-export type ScreenId = 'home' | 'result' | 'binder' | 'market' | 'trophy';
+export type ScreenId = 'home' | 'result' | 'binder' | 'market' | 'trophy' | 'social';
 export type ScreenName = ScreenId;

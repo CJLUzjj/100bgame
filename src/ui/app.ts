@@ -153,10 +153,12 @@ import {
   packThumb,
   packThumbs,
 } from '../render/packArt';
+import type { PackHighlightDTO } from '../../server/protocol.ts';
 import { portrait } from '../render/portrait';
 import type { BootProgressEvent, GameRuntimeBridge } from './gameBridge';
 import { icon, mountStaticIcons } from './icons';
 import { badge, exceededPercent, radarMarkup } from './radar';
+import { createSocialController } from './social';
 
 const nextFrame = (): Promise<void> =>
   new Promise((resolve) => requestAnimationFrame(() => resolve()));
@@ -220,6 +222,7 @@ export async function bootApp(
     binder: byId('binderView'),
     market: byId('marketView'),
     trophy: byId('trophyView'),
+    social: byId('socialView'),
   };
   const stage = byId('stage');
   const pouch = byId<HTMLButtonElement>('pouch');
@@ -229,11 +232,12 @@ export async function bootApp(
   const packWrap = byId('packWrap');
   const ctaRow = document.querySelector<HTMLElement>('.cta-row')!;
 
-  type ResultSource = 'home' | 'binder' | 'gift';
+  type ResultSource = 'home' | 'binder' | 'gift' | 'social' | 'broadcast';
 
   let screen: ScreenName = 'home';
   let viewed: PersonSnapshot | null = null;
   let resultSource: ResultSource = 'home';
+  let broadcastReturnScreen: ScreenName = 'home';
   let opening = false;
   type BinderSortKey = 'score' | 'life' | `attr:${number}`;
   interface BinderCardStats {
@@ -506,13 +510,50 @@ export async function bootApp(
 
   const mainViewport = document.querySelector<HTMLElement>('#frame>main')!;
   const sharedDock = byId('sharedDock');
-  const tabIds: Record<'home' | 'binder' | 'trophy' | 'market', string> = {
+  const dockDrawer = byId('dockDrawer');
+  const dockMoreButton = byId<HTMLButtonElement>('dockMoreButton');
+  const dockMoreDot = byId('dockMoreDot');
+  const socialBadge = byId('socialBadge');
+  const tabIds: Record<'home' | 'binder' | 'trophy' | 'market' | 'social', string> = {
     home: 'homeButton',
     binder: 'binderButton',
     trophy: 'trophyButton',
     market: 'marketButton',
+    social: 'socialButton',
   };
-  const tabScroll: Record<string, number> = { home: 0, binder: 0, trophy: 0, market: 0 };
+  const drawerTabs = new Set<ScreenName>(['trophy', 'social']);
+  const tabScroll: Record<string, number> = {
+    home: 0,
+    binder: 0,
+    trophy: 0,
+    market: 0,
+    social: 0,
+  };
+  let dockOpen = false;
+
+  function setDockOpen(open: boolean): void {
+    if (dockOpen === open) return;
+    dockOpen = open;
+    dockDrawer.classList.toggle('open', open);
+    dockDrawer.setAttribute('aria-hidden', String(!open));
+    dockMoreButton.classList.toggle('open', open);
+    dockMoreButton.setAttribute('aria-expanded', String(open));
+    for (const btn of dockDrawer.querySelectorAll<HTMLButtonElement>('button')) {
+      btn.tabIndex = open ? 0 : -1;
+    }
+  }
+
+  dockMoreButton.addEventListener('click', () => {
+    if (opening || chestBusy) return;
+    sfx('tick');
+    setDockOpen(!dockOpen);
+  });
+
+  document.addEventListener('pointerdown', (event) => {
+    if (dockOpen && !sharedDock.contains(event.target as Node)) {
+      setDockOpen(false);
+    }
+  });
 
   const tray = byId('tray');
   const trayWrap = byId('trayWrap');
@@ -522,6 +563,7 @@ export async function bootApp(
     const isTab = Object.prototype.hasOwnProperty.call(tabIds, target);
     document.documentElement.classList.toggle('tab-layout', isTab);
     sharedDock.hidden = !isTab;
+    if (!isTab) setDockOpen(false);
     for (const [key, id] of Object.entries(tabIds)) {
       const button = byId(id);
       const active = key === target;
@@ -529,9 +571,11 @@ export async function bootApp(
       if (active) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     }
+    dockMoreButton.classList.toggle('has-active', drawerTabs.has(target));
   }
 
   function show(target: ScreenName): void {
+    setDockOpen(false);
     const previous = screen;
     if (target !== previous && Object.prototype.hasOwnProperty.call(tabIds, previous)) {
       tabScroll[previous] = mainViewport.scrollTop;
@@ -716,11 +760,20 @@ export async function bootApp(
       : p.name;
   }
 
-  function renderPerson(p: PersonSnapshot, source: ResultSource, animate = false): void {
+  let lastPastOwnerOverride: string | undefined;
+
+  function renderPerson(
+    p: PersonSnapshot,
+    source: ResultSource,
+    animate = false,
+    pastOwnerOverride?: string,
+  ): void {
     viewed = p;
     resultSource = source;
+    const readOnly = source === 'social' || source === 'broadcast';
+    lastPastOwnerOverride = readOnly ? pastOwnerOverride : undefined;
     {
-      const owner = save.pastLives?.[personKey(p)];
+      const owner = readOnly ? pastOwnerOverride : save.pastLives?.[personKey(p)];
       const line = byId('pastLine');
       line.hidden = !owner;
       line.textContent = owner ? owner + '的前世是：' : '';
@@ -754,11 +807,18 @@ export async function bootApp(
     const baseCanvas = portraitBox.querySelector('canvas')!;
     portrait(baseCanvas, p);
     byId('resultBackLabel').textContent =
-      source === 'binder' ? '返回图鉴' : source === 'gift' ? '返回' : '返回开包';
+      source === 'binder'
+        ? '返回图鉴'
+        : source === 'social'
+          ? '返回展柜'
+          : source === 'gift' || source === 'broadcast'
+            ? '返回'
+            : '返回开包';
     updateAgain(source);
-    ctaRow.hidden = source === 'binder' || source === 'gift';
+    ctaRow.hidden = source === 'binder' || source === 'gift' || readOnly;
     byId('shareRow').hidden = source !== 'binder' || isNamesakeCard(personKey(p));
-    favoriteState();
+    byId('favoriteButton').hidden = readOnly;
+    if (!readOnly) favoriteState();
     counters();
     show('result');
     fitCardText();
@@ -1315,9 +1375,26 @@ export async function bootApp(
       }
     }
     save.pending = null;
-    {
-      const people = [person, ...revealQueue];
-      addCharge(people.map((p) => p.tier));
+    const allOpened = [person, ...revealQueue];
+    addCharge(allOpened.map((p) => p.tier));
+
+    const highlights: PackHighlightDTO[] = [];
+    const highlightKeys = new Set<string>();
+    for (const who of allOpened) {
+      if (who.tier !== 4) continue;
+      const key = personKey(who);
+      if (highlightKeys.has(key)) continue;
+      highlightKeys.add(key);
+      highlights.push({
+        key,
+        ...(who.wishId !== undefined ? { wishId: who.wishId } : {}),
+        tier: who.tier,
+        score: who.score,
+        name: who.name,
+        role: who.role ?? '',
+        historical: Boolean(who.historical),
+      });
+      if (highlights.length >= 3) break;
     }
 
     const trophyDeltaN: Record<string, number> = {};
@@ -1364,6 +1441,7 @@ export async function bootApp(
         ...(pastLifeDelta ? { pastLife: pastLifeDelta } : {}),
         ...(nameOverrideDelta ? { nameOverride: nameOverrideDelta } : {}),
         ...(trophyDelta ? { trophyDelta } : {}),
+        ...(highlights.length ? { highlights } : {}),
       },
     });
     counters();
@@ -1725,21 +1803,70 @@ export async function bootApp(
     );
   }
 
+  const social = createSocialController({
+    container: byId('socialView'),
+    banner: byId<HTMLButtonElement>('broadcastBanner'),
+    onBadgeChange(count) {
+      socialBadge.hidden = count <= 0;
+      socialBadge.textContent = count > 99 ? '99+' : String(count);
+      dockMoreDot.hidden = count <= 0;
+    },
+    onPreviewCard(person, source, pastOwner) {
+      if (source === 'broadcast') {
+        broadcastReturnScreen = screen === 'result' ? broadcastReturnScreen : screen;
+      }
+      renderPerson(person, source, false, pastOwner);
+    },
+    sfx,
+    nameOf,
+  });
+
+  function showSocial(): void {
+    if (opening || chestBusy) return;
+    if (screen === 'social') {
+      setDockOpen(false);
+      return;
+    }
+    sfx('nav');
+    show('social');
+    social.open();
+  }
+
   byId('resultBack').addEventListener('click', () => {
     sfx('nav');
-    if (resultSource === 'binder') showBinder();
-    else prepareNext();
+    if (resultSource === 'binder') {
+      showBinder();
+    } else if (resultSource === 'social') {
+      show('social');
+      social.reopen();
+    } else if (resultSource === 'broadcast') {
+      const target = broadcastReturnScreen;
+      if (target === 'binder') showBinder();
+      else if (target === 'social') {
+        show('social');
+        social.reopen();
+      } else if (target === 'market' || target === 'trophy') {
+        show(target);
+      } else {
+        prepareNext();
+      }
+    } else {
+      prepareNext();
+    }
   });
   byId('homeButton').addEventListener('click', () => {
+    setDockOpen(false);
     if (opening || chestBusy || screen === 'home') return;
     sfx('nav');
     prepareNext();
   });
   byId('binderButton').addEventListener('click', () => {
+    setDockOpen(false);
     if (opening || chestBusy || screen === 'binder') return;
     sfx('nav');
     showBinder();
   });
+  byId('socialButton').addEventListener('click', showSocial);
   byId('allTab').addEventListener('click', () => {
     sfx('tick');
     binderFilter = false;
@@ -1870,7 +1997,7 @@ export async function bootApp(
     }
   });
   byId('favoriteButton').addEventListener('click', (event) => {
-    if (!viewed) return;
+    if (!viewed || resultSource === 'social' || resultSource === 'broadcast') return;
     toggleFavorite(personKey(viewed), event.currentTarget as HTMLElement);
     favoriteState();
   });
@@ -2110,6 +2237,7 @@ export async function bootApp(
   }
 
   function showMarket(): void {
+    setDockOpen(false);
     if (opening || chestBusy || screen === 'market') return;
     sfx('nav');
     renderMarket();
@@ -2898,7 +3026,9 @@ export async function bootApp(
   const expStack: HTMLElement[] = [];
 
   function chargeSource(from?: string) {
-    const r = byId(from === 'pack' ? 'binderButton' : 'trophyButton').getBoundingClientRect();
+    const targetId =
+      from === 'pack' ? 'binderButton' : dockOpen ? 'trophyButton' : 'dockMoreButton';
+    const r = byId(targetId).getBoundingClientRect();
     return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width, h: r.height, top: r.y };
   }
 
@@ -4163,6 +4293,7 @@ export async function bootApp(
   }
 
   function showTrophies(): void {
+    setDockOpen(false);
     if (opening || chestBusy || screen === 'trophy') return;
     sfx('nav');
     show('trophy');
@@ -4579,7 +4710,10 @@ export async function bootApp(
     if (screen === 'market') renderMarket();
     if (screen === 'trophy') renderTrophies();
     if (screen === 'binder') renderBinder();
-    if (screen === 'result' && viewed) renderPerson(viewed, resultSource);
+    if (screen === 'social') social.renderIfVisible();
+    if (screen === 'result' && viewed) {
+      renderPerson(viewed, resultSource, false, lastPastOwnerOverride);
+    }
   });
 
   paintAboutButton();
@@ -4653,6 +4787,8 @@ export async function bootApp(
     serializeSave,
     setOnlineSyncHandler,
     setOnlineMutationHandler,
+    attachSocialTransport: (t) => social.attachTransport(t),
+    onAuthStateChanged: () => social.onAuthStateChanged(),
     switchToOfflineSave,
     switchToOnlineSave,
     onSaveReloaded: reloadFromSave,

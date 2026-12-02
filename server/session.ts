@@ -89,6 +89,26 @@ export class SessionManager {
     return this.byUid.get(uid);
   }
 
+  /** 向指定在线玩家推送消息（离线时静默忽略） */
+  sendToUid<K extends ServerMessageType>(uid: number, type: K, payload: ServerPayloadMap[K]): boolean {
+    const target = this.byUid.get(uid);
+    if (!target || !target.isOpen) return false;
+    target.send(type, payload);
+    return true;
+  }
+
+  /** 向所有已登录在线会话广播消息 */
+  broadcastAuthenticated<K extends ServerMessageType>(
+    type: K,
+    payload: ServerPayloadMap[K],
+    exclude?: Session,
+  ): void {
+    for (const session of this.byUid.values()) {
+      if (session === exclude || !session.isOpen) continue;
+      session.send(type, payload);
+    }
+  }
+
   all(): IterableIterator<Session> {
     return this.sessions.values();
   }

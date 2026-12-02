@@ -335,6 +335,22 @@ export function bootAuth(loader: GameLoaderController): void {
       syncHandlerBound = true;
       readyBridge.setOnlineSyncHandler(scheduleOnlineSync);
       readyBridge.setOnlineMutationHandler(dispatchOnlineMutation);
+      readyBridge.attachSocialTransport({
+        isOnline: () => readyBridge.getPlayMode() === 'online' && client.state === 'open' && !!client.player,
+        getMe: () =>
+          client.player
+            ? { uid: client.player.uid, name: client.player.name, username: client.username }
+            : null,
+        openLoginGate: () => showGate('login'),
+        getSocialList: () => client.getSocialList(),
+        searchPlayer: (uid) => client.searchPlayer(uid),
+        sendFriendRequest: (toUid) => client.sendFriendRequest(toUid),
+        respondFriendRequest: (fromUid, accept) => client.respondFriendRequest(fromUid, accept),
+        removeFriend: (friendUid) => client.removeFriend(friendUid),
+        getPlayerShowcase: (uid) => client.getPlayerShowcase(uid),
+        onWorldBroadcast: (fn) => client.on('world.broadcast', fn),
+        onSocialEvent: (fn) => client.on('social.event', fn),
+      });
     }
     return readyBridge;
   }
@@ -690,6 +706,7 @@ export function bootAuth(loader: GameLoaderController): void {
       resyncQueued = false;
       readyBridge.switchToOfflineSave();
       readyBridge.onSaveReloaded();
+      readyBridge.onAuthStateChanged();
       hideGate();
       return;
     }
@@ -712,6 +729,7 @@ export function bootAuth(loader: GameLoaderController): void {
         triggerFullResync();
       }
     }
+    readyBridge.onAuthStateChanged();
     hideGate();
   }
 
@@ -841,6 +859,7 @@ export function bootAuth(loader: GameLoaderController): void {
     if (bridge) {
       bridge.switchToOfflineSave();
       bridge.onSaveReloaded();
+      bridge.onAuthStateChanged();
     }
     setBusy(false);
     showGate('login');
@@ -855,6 +874,7 @@ export function bootAuth(loader: GameLoaderController): void {
       if (!token) {
         bridge.switchToOfflineSave();
         bridge.onSaveReloaded();
+        bridge.onAuthStateChanged();
         showGate('login', t('登录已过期，请重新登录'));
         return;
       }
@@ -867,6 +887,7 @@ export function bootAuth(loader: GameLoaderController): void {
           local.set(TOKEN_KEY, null);
           bridge?.switchToOfflineSave();
           bridge?.onSaveReloaded();
+          bridge?.onAuthStateChanged();
           showGate('login', t('登录已过期，请重新登录'));
           return;
         }
@@ -886,6 +907,7 @@ export function bootAuth(loader: GameLoaderController): void {
     if (bridge) {
       bridge.switchToOfflineSave();
       bridge.onSaveReloaded();
+      bridge.onAuthStateChanged();
     }
     showGate('login', t('你的账号已在其他地方登录'));
   });

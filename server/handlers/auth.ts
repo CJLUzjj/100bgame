@@ -3,6 +3,7 @@ import { createLogger } from '../logger.js';
 import type { Handler, ServerContext } from '../router.js';
 import type { Session } from '../session.js';
 import { isValidSaveObject } from './player.js';
+import { notifyFriendsPresence } from './social.js';
 
 const log = createLogger('auth');
 
@@ -46,7 +47,10 @@ async function runAuth(
 
     // 若当前会话原本已登录其他账号，先解绑并下线存档
     const prevSelf = ctx.sessions.unbindPlayer(session);
-    if (prevSelf) await ctx.players.saveOnOffline(prevSelf);
+    if (prevSelf) {
+      await ctx.players.saveOnOffline(prevSelf);
+      if (prevSelf.uid !== account.uid) void notifyFriendsPresence(ctx, prevSelf.uid, false);
+    }
 
     // 若同 uid 已在其他会话在线，先顶下线并完成下线存档，确保下面读到最新存档
     const kicked = ctx.sessions.kickByUid(account.uid, 'logged in from another connection', session);
@@ -80,6 +84,7 @@ async function runAuth(
       },
       reqId,
     );
+    void notifyFriendsPresence(ctx, account.uid, true);
   } finally {
     session.authInFlight = false;
   }
@@ -104,6 +109,7 @@ export const handleLogout: Handler<'auth.logout'> = async (ctx, session, payload
   const detached = ctx.sessions.unbindPlayer(session);
   if (detached) {
     await ctx.players.saveOnOffline(detached);
+    void notifyFriendsPresence(ctx, detached.uid, false);
   }
   if (token) await ctx.accounts.revokeToken(token);
   log.info(`logout: uid=${detached?.uid ?? '?'} (${detached?.name ?? '?'}) on session ${session.id}`);

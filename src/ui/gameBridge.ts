@@ -1,4 +1,12 @@
-import type { IncrementalMutation } from '../../server/protocol.ts';
+import type {
+  IncrementalMutation,
+  PlayerShowcaseDTO,
+  PlayerSummaryDTO,
+  SocialEventPayload,
+  SocialListPayload,
+  SocialSearchPayload,
+  WorldBroadcastPayload,
+} from '../../server/protocol.ts';
 import type { LangCode } from '../types';
 
 export type BootStageKey = 'bundle' | 'lang' | 'world' | 'render' | 'sync' | 'ready';
@@ -9,11 +17,33 @@ export interface BootProgressEvent {
   stage: BootStageKey;
 }
 
+export interface SocialActionResult {
+  action: 'request_sent' | 'friend_added' | 'request_declined' | 'friend_removed';
+  uid: number;
+  player?: PlayerSummaryDTO;
+}
+
+export interface SocialTransport {
+  isOnline: () => boolean;
+  getMe: () => { uid: number; name: string; username: string | null } | null;
+  openLoginGate: () => void;
+  getSocialList: () => Promise<SocialListPayload>;
+  searchPlayer: (uid: number) => Promise<SocialSearchPayload>;
+  sendFriendRequest: (toUid: number) => Promise<SocialActionResult>;
+  respondFriendRequest: (fromUid: number, accept: boolean) => Promise<SocialActionResult>;
+  removeFriend: (friendUid: number) => Promise<SocialActionResult>;
+  getPlayerShowcase: (uid: number) => Promise<PlayerShowcaseDTO>;
+  onWorldBroadcast: (fn: (payload: WorldBroadcastPayload) => void) => () => void;
+  onSocialEvent: (fn: (payload: SocialEventPayload) => void) => () => void;
+}
+
 export interface GameRuntimeBridge {
   getPlayMode: () => 'offline' | 'online';
   serializeSave: () => Record<string, unknown>;
   setOnlineSyncHandler: (handler: ((snapshot: Record<string, unknown>) => void) | null) => void;
   setOnlineMutationHandler: (handler: ((mutation: IncrementalMutation) => void) | null) => void;
+  attachSocialTransport: (transport: SocialTransport) => void;
+  onAuthStateChanged: () => void;
   switchToOfflineSave: () => void;
   switchToOnlineSave: (remoteSave: Record<string, unknown> | null | undefined) => boolean;
   onSaveReloaded: () => void;

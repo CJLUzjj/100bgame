@@ -74,6 +74,88 @@ export interface TrophyPackDeltaDTO {
   n?: Record<string, number>;
 }
 
+/* ===================== 社交与全服播报数据结构 ===================== */
+
+/** 开包高光卡（用于触发全服 UR 欧皇播报） */
+export interface PackHighlightDTO {
+  key: string;
+  wishId?: number;
+  tier: number;
+  score: number;
+  name: string;
+  role: string;
+  historical: boolean;
+}
+
+/** 全服欧皇播报推送消息 */
+export interface WorldBroadcastPayload {
+  id: string;
+  uid: number;
+  playerName: string;
+  key: string;
+  wishId?: number;
+  tier: number;
+  score: number;
+  cardName: string;
+  role: string;
+  historical: boolean;
+  at: number;
+}
+
+/** 玩家档案名片摘要（只读展示） */
+export interface PlayerSummaryDTO {
+  uid: number;
+  name: string;
+  online: boolean;
+  lv: number;
+  draws: number;
+  totalCards: number;
+  favoriteCount: number;
+  trophyCount: number;
+  updatedAt: number;
+}
+
+export type SocialRelation = 'self' | 'friend' | 'incoming' | 'outgoing' | 'none';
+
+export interface FriendRequestDTO {
+  fromUid: number;
+  toUid: number;
+  player: PlayerSummaryDTO;
+  createdAt: number;
+}
+
+export interface ShowcaseCardDTO {
+  key: string;
+  wishId?: number;
+  nameOverride?: string;
+  pastLife?: string;
+}
+
+export interface PlayerShowcaseDTO {
+  profile: PlayerSummaryDTO;
+  favorites: ShowcaseCardDTO[];
+  recent: ShowcaseCardDTO[];
+}
+
+export interface SocialListPayload {
+  me: PlayerSummaryDTO;
+  friends: PlayerSummaryDTO[];
+  incoming: FriendRequestDTO[];
+  outgoing: FriendRequestDTO[];
+  recentBroadcasts: WorldBroadcastPayload[];
+}
+
+export interface SocialSearchPayload {
+  player: PlayerSummaryDTO | null;
+  relation: SocialRelation;
+}
+
+export type SocialEventPayload =
+  | { kind: 'request_received'; request: FriendRequestDTO }
+  | { kind: 'friend_added'; friend: PlayerSummaryDTO }
+  | { kind: 'friend_removed'; friendUid: number }
+  | { kind: 'presence'; uid: number; online: boolean };
+
 /* ===================== Client -> Server 请求负载 ===================== */
 
 export interface ClientPayloadMap {
@@ -130,6 +212,8 @@ export interface ClientPayloadMap {
     pastLife?: { key: string; name: string };
     nameOverride?: { key: string; name: string };
     trophyDelta?: TrophyPackDeltaDTO;
+    /** 本次开出的 UR 高光卡（仅用于服务端触发全服欧皇实时播报） */
+    highlights?: PackHighlightDTO[];
   };
   /** 切换当前卡包（可选同时暂存旧的待开包） */
   'pack.select': {
@@ -191,6 +275,32 @@ export interface ClientPayloadMap {
   'settings.sound': {
     sound: boolean;
   };
+
+  /* ---------- 社交、好友与展柜只读查询 RPC ---------- */
+
+  /** 拉取个人档案名片、好友列表、收发好友申请及最近全服欧皇播报 */
+  'social.list': Record<string, never>;
+  /** 按 UID 搜索玩家名片与当前好友关系 */
+  'social.search': {
+    uid: number;
+  };
+  /** 发送好友申请（若对方已先申请自己则直接互为好友） */
+  'social.request.send': {
+    toUid: number;
+  };
+  /** 同意或拒绝收到的好友申请 */
+  'social.request.respond': {
+    fromUid: number;
+    accept: boolean;
+  };
+  /** 删除好友 */
+  'social.friend.remove': {
+    friendUid: number;
+  };
+  /** 只读查询指定玩家的收藏展柜与最近收录（不写库） */
+  'social.showcase': {
+    uid: number;
+  };
 }
 
 export type ClientMessageType = keyof ClientPayloadMap;
@@ -235,6 +345,7 @@ export type ErrorCode =
   | 'USERNAME_TAKEN'
   | 'INVALID_CREDENTIALS'
   | 'UNAUTHORIZED'
+  | 'NOT_FOUND'
   | 'RATE_LIMITED'
   | 'VERSION_CONFLICT'
   | 'INTERNAL_ERROR';
@@ -275,6 +386,22 @@ export interface ServerPayloadMap {
     rev: number;
     action?: IncrementalRpcType | 'player.sync';
   };
+  /** 社交主页数据返回 */
+  'social.list.ok': SocialListPayload;
+  /** UID 搜索返回 */
+  'social.search.ok': SocialSearchPayload;
+  /** 好友展柜只读查询返回 */
+  'social.showcase.ok': PlayerShowcaseDTO;
+  /** 好友申请/同意/拒绝/删除操作结果 */
+  'social.ok': {
+    action: 'request_sent' | 'friend_added' | 'request_declined' | 'friend_removed';
+    uid: number;
+    player?: PlayerSummaryDTO;
+  };
+  /** 全服欧皇实时播报推送（无 reqId） */
+  'world.broadcast': WorldBroadcastPayload;
+  /** 好友实时事件推送：新申请 / 通过 / 移除 / 上下线（无 reqId） */
+  'social.event': SocialEventPayload;
   /** 统一错误响应 */
   error: {
     code: ErrorCode;

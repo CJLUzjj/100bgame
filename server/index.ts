@@ -21,11 +21,21 @@ import {
   handleTrophyUnlock,
 } from './handlers/player.js';
 import { handlePing } from './handlers/session.js';
+import {
+  handleSocialFriendRemove,
+  handleSocialList,
+  handleSocialRequestRespond,
+  handleSocialRequestSend,
+  handleSocialSearch,
+  handleSocialShowcase,
+  notifyFriendsPresence,
+} from './handlers/social.js';
 import { createLogger } from './logger.js';
 import { PlayerStore } from './player/playerStore.js';
 import { parseClientEnvelope } from './protocol.js';
 import { Router, type ServerContext } from './router.js';
 import { CloseCode, SessionManager } from './session.js';
+import { SocialStore } from './social/socialStore.js';
 
 const log = createLogger('server');
 
@@ -38,12 +48,14 @@ async function main(): Promise<void> {
 
   const accountStore = new AccountStore(mongo);
   const playerStore = new PlayerStore(mongo);
+  const socialStore = new SocialStore(mongo, playerStore);
 
   const ctx: ServerContext = {
     config,
     sessions: new SessionManager(),
     accounts: new AccountService(accountStore),
     players: playerStore,
+    social: socialStore,
   };
 
   const router = new Router(ctx, {
@@ -65,6 +77,12 @@ async function main(): Promise<void> {
     'trophy.bump': { requireAuth: true, checkRev: true, handler: handleTrophyBump },
     'settings.guide': { requireAuth: true, checkRev: true, handler: handleSettingsGuide },
     'settings.sound': { requireAuth: true, checkRev: true, handler: handleSettingsSound },
+    'social.list': { requireAuth: true, handler: handleSocialList },
+    'social.search': { requireAuth: true, handler: handleSocialSearch },
+    'social.request.send': { requireAuth: true, handler: handleSocialRequestSend },
+    'social.request.respond': { requireAuth: true, handler: handleSocialRequestRespond },
+    'social.friend.remove': { requireAuth: true, handler: handleSocialFriendRemove },
+    'social.showcase': { requireAuth: true, handler: handleSocialShowcase },
   });
 
   // HTTP 服务：提供健康检查，并承载 WebSocket 升级
@@ -132,6 +150,7 @@ async function main(): Promise<void> {
           const detached = ctx.sessions.remove(session);
           if (detached) {
             await ctx.players.saveOnOffline(detached);
+            void notifyFriendsPresence(ctx, detached.uid, false);
           }
         });
     });

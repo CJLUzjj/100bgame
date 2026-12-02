@@ -9,9 +9,15 @@ import type {
   ErrorCode,
   IncrementalMutation,
   PlayerDTO,
+  PlayerShowcaseDTO,
+  PlayerSummaryDTO,
   ServerEnvelope,
   ServerMessageType,
   ServerPayloadMap,
+  SocialEventPayload,
+  SocialListPayload,
+  SocialSearchPayload,
+  WorldBroadcastPayload,
 } from '../../server/protocol.ts';
 
 export class GameClientError extends Error {
@@ -200,6 +206,67 @@ export class GameClient {
     const clientTime = Date.now();
     await this.request('session.ping', { clientTime });
     return Date.now() - clientTime;
+  }
+
+  /** 拉取个人名片、好友列表、收发申请及最近欧皇播报 */
+  async getSocialList(): Promise<SocialListPayload> {
+    const res = await this.request('social.list', {});
+    if (res.type !== 'social.list.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 按 UID 搜索玩家名片与好友关系 */
+  async searchPlayer(uid: number): Promise<SocialSearchPayload> {
+    const res = await this.request('social.search', { uid });
+    if (res.type !== 'social.search.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 发送好友申请 */
+  async sendFriendRequest(
+    toUid: number,
+  ): Promise<{ action: 'request_sent' | 'friend_added' | 'request_declined' | 'friend_removed'; uid: number; player?: PlayerSummaryDTO }> {
+    const res = await this.request('social.request.send', { toUid });
+    if (res.type !== 'social.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 同意或拒绝好友申请 */
+  async respondFriendRequest(
+    fromUid: number,
+    accept: boolean,
+  ): Promise<{ action: 'request_sent' | 'friend_added' | 'request_declined' | 'friend_removed'; uid: number; player?: PlayerSummaryDTO }> {
+    const res = await this.request('social.request.respond', { fromUid, accept });
+    if (res.type !== 'social.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 删除好友 */
+  async removeFriend(
+    friendUid: number,
+  ): Promise<{ action: 'request_sent' | 'friend_added' | 'request_declined' | 'friend_removed'; uid: number; player?: PlayerSummaryDTO }> {
+    const res = await this.request('social.friend.remove', { friendUid });
+    if (res.type !== 'social.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 只读查询好友（或自己）的收藏展柜与最近收录 */
+  async getPlayerShowcase(uid: number): Promise<PlayerShowcaseDTO> {
+    const res = await this.request('social.showcase', { uid });
+    if (res.type !== 'social.showcase.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
   }
 
   /** 发送请求并等待带相同 reqId 的响应；收到 `error` 时以 GameClientError reject */

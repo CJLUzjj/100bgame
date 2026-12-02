@@ -108,6 +108,7 @@ Noto Sans CJK font subset — Copyright 2010-2012, Google Corporation.
 <div class="ur-rays" id="rays" aria-hidden="true"><i></i></div>
 <div class="beat-pulse" id="beat" aria-hidden="true"></div>
 <button type="button" class="trophy-banner" id="trophyBanner" hidden></button>
+<button type="button" class="broadcast-banner" id="broadcastBanner" hidden></button>
 <div class="level-splash" id="levelSplash" aria-hidden="true"></div>
 <div class="level-block" id="levelBlock" hidden></div>
 <div class="level-dialog" id="levelDialog" role="dialog" aria-modal="true" aria-label="升级" hidden><div class="lu-panel" id="levelDialogBody"></div></div>
@@ -195,13 +196,22 @@ Noto Sans CJK font subset — Copyright 2010-2012, Google Corporation.
     <div id="binderList" class="binder-list"></div>
     <nav class="pager" id="binderPager" hidden aria-label="翻页"></nav>
   </section>
+  <section class="social" id="socialView" hidden aria-labelledby="socialTitle"></section>
 </main>
   <footer id="sharedDock" class="shared-dock">
+    <div class="dock-drawer" id="dockDrawer" aria-hidden="true">
+      <div class="dock-drawer-inner">
+        <div class="dock-drawer-grid" role="group" aria-label="更多功能">
+          <button type="button" class="entry drawer-entry" id="trophyButton" tabindex="-1"><span class="entry-icon" data-entry="trophy"></span><span>奖杯</span></button>
+          <button type="button" class="entry drawer-entry" id="socialButton" tabindex="-1"><span class="entry-icon" data-entry="social"></span><span>社交</span><i class="entry-badge" id="socialBadge" hidden></i></button>
+        </div>
+      </div>
+    </div>
     <nav class="home-entries" aria-label="入口">
       <button type="button" class="entry selected" id="homeButton" aria-current="page"><span class="entry-icon" data-entry="home"></span><span>主页</span></button>
       <button type="button" class="entry" id="binderButton"><span class="entry-icon" data-entry="binder"></span><span>图鉴</span></button>
-      <button type="button" class="entry" id="trophyButton"><span class="entry-icon" data-entry="trophy"></span><span>奖杯</span></button>
       <button type="button" class="entry" id="marketButton"><span class="entry-icon" data-entry="market"></span><span>市场</span></button>
+      <button type="button" class="entry dock-more" id="dockMoreButton" aria-expanded="false" aria-controls="dockDrawer"><span class="entry-icon" data-entry="more"></span><span>更多</span><i class="dock-dot" id="dockMoreDot" hidden></i></button>
     </nav>
     <div class="home-foot"><div class="foot-left"><button type="button" class="about-button" id="aboutButton" aria-label="About"></button><button type="button" class="lang-button" id="langButton" aria-label="语言"></button></div><p class="counter" id="homeCount"></p><button type="button" class="lang-button gift-button" id="giftButton" aria-label="礼物"><span class="gift-color-icon" data-entry="gift"></span><span>礼物</span></button></div>
   </footer>

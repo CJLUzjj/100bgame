@@ -16,13 +16,28 @@ export interface AccountDoc extends AccountRecord {
   usernameLower: string;
 }
 
+export interface FriendRequestDoc {
+  fromUid: number;
+  toUid: number;
+  createdAt: number;
+}
+
+export interface FriendshipDoc {
+  /** 规范化：uidA < uidB */
+  uidA: number;
+  uidB: number;
+  createdAt: number;
+}
+
 const UID_COUNTER_ID = 'player_uid';
 
 /**
  * MongoDB 数据库连接与集合管理：
- * - `counters`: 持久化自增 ID 生成器（原子 `$inc` 生成全局唯一自增 `uid`）
- * - `accounts`: 账号与登录凭证表（以 `uid` 与 `usernameLower` 建唯一索引）
- * - `players`:  玩家档案与游戏存档表（以 `uid` 为唯一主键索引）
+ * - `counters`:        持久化自增 ID 生成器（原子 `$inc` 生成全局唯一自增 `uid`）
+ * - `accounts`:        账号与登录凭证表（以 `uid` 与 `usernameLower` 建唯一索引）
+ * - `players`:         玩家档案与游戏存档表（以 `uid` 为唯一主键索引）
+ * - `friend_requests`: 好友申请表
+ * - `friendships`:     双向好友关系表（uidA < uidB 唯一索引）
  */
 export class MongoDatabase {
   readonly client: MongoClient;
@@ -55,6 +70,14 @@ export class MongoDatabase {
     return this.db.collection<PlayerRecord>('players');
   }
 
+  get friendRequests(): Collection<FriendRequestDoc> {
+    return this.db.collection<FriendRequestDoc>('friend_requests');
+  }
+
+  get friendships(): Collection<FriendshipDoc> {
+    return this.db.collection<FriendshipDoc>('friendships');
+  }
+
   async connect(): Promise<void> {
     await this.client.connect();
     this.database = this.client.db(this.dbName);
@@ -64,6 +87,11 @@ export class MongoDatabase {
       this.accounts.createIndex({ uid: 1 }, { unique: true }),
       this.accounts.createIndex({ usernameLower: 1 }, { unique: true }),
       this.players.createIndex({ uid: 1 }, { unique: true }),
+      this.friendRequests.createIndex({ fromUid: 1, toUid: 1 }, { unique: true }),
+      this.friendRequests.createIndex({ toUid: 1, createdAt: -1 }),
+      this.friendships.createIndex({ uidA: 1, uidB: 1 }, { unique: true }),
+      this.friendships.createIndex({ uidA: 1 }),
+      this.friendships.createIndex({ uidB: 1 }),
     ]);
 
     // 初始化自增 UID 计数器（仅首次不存在时写入起始值 uidStart - 1，重启不会重置）
