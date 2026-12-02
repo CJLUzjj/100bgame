@@ -2,6 +2,7 @@ import type { TowerLeaderboardEntryDTO, TowerLeaderboardPayload } from '../../se
 import type { PersonSnapshot } from '../types';
 import type { PvpTransport } from './gameBridge';
 import {
+  autoBuildLineup,
   cardCost,
   formatRarityKey,
   pickTacticChoices,
@@ -9,7 +10,7 @@ import {
   type BattleReport,
   type BattleTacticId,
 } from '../core/battle';
-import { save, storeSave } from '../core/save';
+import { loadCollectedPerson, save, storeSave } from '../core/save';
 import {
   advanceTowerFloor,
   applyCampChoice,
@@ -25,6 +26,7 @@ import {
   startTowerRun,
   toggleRosterUnitInLineup,
   TOWER_FATIGUE_THRESHOLD,
+  TOWER_START_BUDGET,
   type TowerNode,
   type TowerRunState,
   type TowerSaveState,
@@ -76,6 +78,10 @@ export function createTowerController(deps: TowerControllerDeps): TowerControlle
   const { container, onPreviewCard, sfx, nameOf } = deps;
   let visible = false;
   let lobbyTab: 'lobby' | 'rank' = 'lobby';
+  let draftingSquad = false;
+  let draftSelectedKeys: string[] = [];
+  let draftSearch = '';
+  let draftSort: 'score' | 'tier' | 'cost_asc' = 'score';
   let transport: PvpTransport | null = null;
   let rankLoading = false;
   let rankData: TowerLeaderboardPayload | null = null;
@@ -167,13 +173,27 @@ export function createTowerController(deps: TowerControllerDeps): TowerControlle
     storeSave();
   }
 
+  function fillRecommendedDraft(): void {
+    const auto = autoBuildLineup(save.keys, save.cardWishes, save.nameOverrides, TOWER_START_BUDGET);
+    const out: string[] = auto.map((c) => c.key);
+    const seen = new Set(out);
+    for (const k of save.keys) {
+      if (out.length >= 8) break;
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(k);
+      }
+    }
+    draftSelectedKeys = out;
+  }
+
   function mountPortraits(): void {
     const run = ensureTowerSave().activeRun;
     container.querySelectorAll<HTMLCanvasElement>('canvas[data-tower-portrait]').forEach((canvas) => {
       const key = canvas.dataset.towerPortrait;
       if (!key) return;
       const unit = run?.roster.find((u) => u.card.key === key);
-      const person = unit ? resolveSlotPerson(unit.card) : resolveSlotPerson({ key, slot: 0 });
+      const person = unit ? resolveSlotPerson(unit.card) : loadCollectedPerson(key);
       portrait(canvas, person);
     });
   }
@@ -214,6 +234,101 @@ export function createTowerController(deps: TowerControllerDeps): TowerControlle
         }
         <div class="tower-rank-list">
           ${rows || '<p class="tower-hint">暂无上榜玩家，快来抢占榜首！</p>'}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderDraftSquad(): string {
+    const q = draftSearch.trim().toLowerCase();
+    const selectedSet = new Set(draftSelectedKeys);
+
+    const allCards = save.keys.map((key) => {
+      const p = loadCollectedPerson(key);
+      return { key, p, cost: cardCost(p) };
+    });
+
+    const filtered = allCards
+      .filter(({ p }) => {
+        if (!q) return true;
+        return (
+          nameOf(p).toLowerCase().includes(q) ||
+          (p.role || '').toLowerCase().includes(q) ||
+          (p.nation || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        if (draftSort === 'cost_asc') return a.cost - b.cost || b.p.score - a.p.score;
+        if (draftSort === 'tier') return b.p.tier - a.p.tier || b.p.score - a.p.score;
+        return b.p.score - a.p.score;
+      })
+      .slice(0, 60);
+
+    const selectedChips = draftSelectedKeys
+      .map((key) => {
+        const p = loadCollectedPerson(key);
+        return `<button type="button" class="tower-draft-chip" data-tower-draft-toggle="${esc(key)}" title="点击移除">${formatRarityKey(p.tier)} · ${esc(nameOf(p))} (${cardCost(p)}费) ×</button>`;
+      })
+      .join('');
+
+    const gridHtml = filtered
+      .map(({ key, p, cost }) => {
+        const picked = selectedSet.has(key);
+        const disabled = !picked && draftSelectedKeys.length >= 8;
+        return `
+          <div class="tower-draft-card ${picked ? 'picked' : ''}">
+            <button type="button" class="tower-unit-preview" data-tower-preview="${esc(key)}" title="查看人物详情">
+              <canvas class="tower-portrait" width="84" height="44" data-tower-portrait="${esc(key)}"></canvas>
+            </button>
+            <div class="tower-unit-info">
+              <div class="tower-unit-top">
+                <span class="tower-tier tier-${p.tier}">${formatRarityKey(p.tier)}</span>
+                <strong class="tower-unit-name">${esc(nameOf(p))}</strong>
+                <span class="tower-unit-cost">${cost}费</span>
+              </div>
+              <div class="tower-unit-meta">
+                <span>评分 ${p.score}</span>
+                <span>${esc(p.role || '旅人')}</span>
+              </div>
+            </div>
+            <button type="button" class="tower-slot-btn ${picked ? 'on' : ''}" data-tower-draft-toggle="${esc(key)}" ${disabled ? 'disabled' : ''}>${picked ? '已选' : '选择'}</button>
+          </div>
+        `;
+      })
+      .join('');
+
+    return `
+      <div class="tower-wrap">
+        <div class="pvp-head">
+          <div>
+            <h2 id="towerTitle">集结远征小队 (${draftSelectedKeys.length}/8)</h2>
+            <p class="pvp-sub">从图鉴中自选最多 8 人出征（不足 6 人将自动补充临时时空旅人）</p>
+          </div>
+          <button type="button" class="pvp-btn" data-tower-action="draft-cancel">返回</button>
+        </div>
+        <div class="tower-panel">
+          <div class="tower-section-head">
+            <h3>已选出征成员 (${draftSelectedKeys.length}/8)</h3>
+            <div class="tower-draft-tools">
+              <button type="button" class="tower-tactic-btn" data-tower-action="draft-auto">智能推荐</button>
+              <button type="button" class="tower-tactic-btn" data-tower-action="draft-clear">清空</button>
+            </div>
+          </div>
+          <div class="tower-draft-chips">${selectedChips || '<span class="tower-hint">尚未选择任何图鉴角色（直接出发将由系统生成 6 名时空旅人）</span>'}</div>
+          <div class="tower-actions-center" style="margin-top:12px">
+            <button type="button" class="pvp-btn primary" data-tower-action="launch-run">确认出发 → 第 1 层</button>
+          </div>
+        </div>
+        <div class="tower-section">
+          <div class="tower-draft-filters">
+            <input type="search" class="tower-search-input" id="towerDraftSearch" placeholder="搜索姓名 / 职业 / 国家..." value="${esc(draftSearch)}" />
+            <select class="tower-sort-select" id="towerDraftSort">
+              <option value="score" ${draftSort === 'score' ? 'selected' : ''}>按评分降序</option>
+              <option value="tier" ${draftSort === 'tier' ? 'selected' : ''}>按稀有度</option>
+              <option value="cost_asc" ${draftSort === 'cost_asc' ? 'selected' : ''}>按费用升序 (找低费N/R)</option>
+            </select>
+          </div>
+          <div class="tower-roster-grid">${gridHtml || '<p class="tower-hint">图鉴中暂无匹配人物</p>'}</div>
         </div>
       </div>
     `;
@@ -500,6 +615,11 @@ export function createTowerController(deps: TowerControllerDeps): TowerControlle
     const run = ts.activeRun;
 
     if (!run) {
+      if (draftingSquad) {
+        container.innerHTML = renderDraftSquad();
+        mountPortraits();
+        return;
+      }
       container.innerHTML = renderLobby(ts);
       return;
     }
@@ -592,13 +712,26 @@ export function createTowerController(deps: TowerControllerDeps): TowerControlle
     }
 
     const previewBtn = target.closest<HTMLElement>('[data-tower-preview]');
-    if (previewBtn && run) {
-      const key = previewBtn.dataset.towerPreview;
-      const unit = run.roster.find((u) => u.card.key === key);
-      if (unit) {
+    if (previewBtn) {
+      const key = previewBtn.dataset.towerPreview!;
+      const unit = run?.roster.find((u) => u.card.key === key);
+      sfx('tick');
+      onPreviewCard(unit ? resolveSlotPerson(unit.card) : loadCollectedPerson(key));
+      return;
+    }
+
+    const draftToggleBtn = target.closest<HTMLElement>('[data-tower-draft-toggle]');
+    if (draftToggleBtn) {
+      const key = draftToggleBtn.dataset.towerDraftToggle!;
+      const idx = draftSelectedKeys.indexOf(key);
+      if (idx >= 0) {
         sfx('tick');
-        onPreviewCard(resolveSlotPerson(unit.card));
+        draftSelectedKeys.splice(idx, 1);
+      } else if (draftSelectedKeys.length < 8) {
+        sfx('tick');
+        draftSelectedKeys.push(key);
       }
+      render();
       return;
     }
 
@@ -606,11 +739,36 @@ export function createTowerController(deps: TowerControllerDeps): TowerControlle
     if (actionBtn) {
       const act = actionBtn.dataset.towerAction;
       if (act === 'start-run') {
+        sfx('nav');
+        fillRecommendedDraft();
+        draftSearch = '';
+        draftingSquad = true;
+        render();
+      } else if (act === 'draft-cancel') {
+        sfx('nav');
+        draftingSquad = false;
+        render();
+      } else if (act === 'draft-auto') {
+        sfx('tick');
+        fillRecommendedDraft();
+        render();
+      } else if (act === 'draft-clear') {
+        sfx('tick');
+        draftSelectedKeys = [];
+        render();
+      } else if (act === 'launch-run') {
         sfx('flip');
+        draftingSquad = false;
         noticeText = '';
         pendingReport = null;
         ts.totalRuns += 1;
-        ts.activeRun = startTowerRun(save.keys, save.cardWishes, save.nameOverrides);
+        ts.activeRun = startTowerRun(
+          save.keys,
+          save.cardWishes,
+          save.nameOverrides,
+          Date.now(),
+          draftSelectedKeys,
+        );
         persist();
         render();
       } else if (act === 'abandon-run' && run) {
@@ -747,6 +905,28 @@ export function createTowerController(deps: TowerControllerDeps): TowerControlle
         persist();
         render();
       }
+    }
+  });
+
+  container.addEventListener('input', (e) => {
+    const el = e.target as HTMLInputElement | null;
+    if (el?.id === 'towerDraftSearch') {
+      draftSearch = el.value;
+      render();
+      const input = container.querySelector<HTMLInputElement>('#towerDraftSearch');
+      if (input) {
+        input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+      }
+    }
+  });
+
+  container.addEventListener('change', (e) => {
+    const el = e.target as HTMLSelectElement | null;
+    if (el?.id === 'towerDraftSort') {
+      sfx('tick');
+      draftSort = el.value as 'score' | 'tier' | 'cost_asc';
+      render();
     }
   });
 

@@ -507,32 +507,50 @@ export function startTowerRun(
   cardWishes: Record<string, number> = {},
   nameOverrides: Record<string, string> = {},
   seed = Date.now(),
+  selectedKeys?: string[],
 ): TowerRunState {
   const rng = randomFor(seed, 0x20261202);
-  const auto = autoBuildLineup(ownedKeys, cardWishes, nameOverrides, TOWER_START_BUDGET);
   const roster: TowerRosterUnit[] = [];
   const seen = new Set<string>();
 
-  for (const c of auto) {
-    seen.add(c.key);
-    roster.push({ card: { ...c }, hpRatio: 1, fatigue: 0 });
-  }
+  if (selectedKeys && selectedKeys.length > 0) {
+    for (const k of selectedKeys.slice(0, 8)) {
+      if (seen.has(k)) continue;
+      seen.add(k);
+      roster.push({
+        card: {
+          key: k,
+          slot: roster.length,
+          ...(cardWishes[k] ? { wishId: cardWishes[k] } : {}),
+          ...(nameOverrides[k] ? { nameOverride: nameOverrides[k] } : {}),
+        },
+        hpRatio: 1,
+        fatigue: 0,
+      });
+    }
+  } else {
+    const auto = autoBuildLineup(ownedKeys, cardWishes, nameOverrides, TOWER_START_BUDGET);
+    for (const c of auto) {
+      seen.add(c.key);
+      roster.push({ card: { ...c }, hpRatio: 1, fatigue: 0 });
+    }
 
-  // Add up to 3 more owned cards as bench reserves
-  for (const k of ownedKeys) {
-    if (roster.length >= 8) break;
-    if (seen.has(k)) continue;
-    seen.add(k);
-    roster.push({
-      card: {
-        key: k,
-        slot: roster.length,
-        ...(cardWishes[k] ? { wishId: cardWishes[k] } : {}),
-        ...(nameOverrides[k] ? { nameOverride: nameOverrides[k] } : {}),
-      },
-      hpRatio: 1,
-      fatigue: 0,
-    });
+    // Add up to 8 owned cards as bench reserves
+    for (const k of ownedKeys) {
+      if (roster.length >= 8) break;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      roster.push({
+        card: {
+          key: k,
+          slot: roster.length,
+          ...(cardWishes[k] ? { wishId: cardWishes[k] } : {}),
+          ...(nameOverrides[k] ? { nameOverride: nameOverrides[k] } : {}),
+        },
+        hpRatio: 1,
+        fatigue: 0,
+      });
+    }
   }
 
   // Guarantee at least 6 units using deterministic时空旅人 if collection is small
