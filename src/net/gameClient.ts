@@ -1,13 +1,6 @@
 /**
- * 浏览器端 WebSocket 客户端连接器（迁移阶段一：会话 + 登录/注册）。
- *
- * 用法：
- * ```ts
- * const client = new GameClient();
- * await client.connect();
- * const { player } = await client.login('alice', 'secret123');
- * ```
- * 当前尚未接入 UI（游戏仍以 localStorage 单机模式运行），后续阶段将在 `src/ui/app.ts` 中接入。
+ * 浏览器端 WebSocket 客户端连接器：
+ * 负责会话建立、登录/注册/凭证恢复、在线存档同步以及下线前存档刷新。
  */
 import type {
   AuthSuccessPayload,
@@ -38,6 +31,7 @@ interface Pending {
   timer: ReturnType<typeof setTimeout>;
 }
 
+export type { AuthSuccessPayload, PlayerDTO };
 export type ConnectionState = 'idle' | 'connecting' | 'open' | 'closed';
 
 /** 默认 WebSocket 地址：同源 `/ws`（开发环境由 Vite 代理到本地服务器） */
@@ -49,6 +43,7 @@ export function defaultServerUrl(): string {
 export class GameClient {
   state: ConnectionState = 'idle';
   sessionId: string | null = null;
+  uid: number | null = null;
   username: string | null = null;
   player: PlayerDTO | null = null;
 
@@ -91,6 +86,7 @@ export class GameClient {
       ws.onclose = (ev) => {
         this.state = 'closed';
         this.ws = null;
+        this.uid = null;
         this.player = null;
         this.username = null;
         for (const [id, p] of this.pending) {
@@ -116,7 +112,11 @@ export class GameClient {
   }
 
   async register(username: string, password: string, playerName?: string): Promise<AuthSuccessPayload> {
-    const res = await this.request('auth.register', { username, password, ...(playerName ? { playerName } : {}) });
+    const res = await this.request('auth.register', {
+      username,
+      password,
+      ...(playerName ? { playerName } : {}),
+    });
     return this.applyAuth(res);
   }
 
@@ -125,7 +125,7 @@ export class GameClient {
     return this.applyAuth(res);
   }
 
-  /** 使用本地保存的免密凭证恢复登录 */
+  /** 使用本地保存的免密凭证恢复登录并读取存档 */
   async resume(token: string): Promise<AuthSuccessPayload> {
     const res = await this.request('auth.resume', { token });
     return this.applyAuth(res);
@@ -137,8 +137,24 @@ export class GameClient {
     return () => this.closeListeners.delete(fn);
   }
 
-  async logout(): Promise<void> {
-    await this.request('auth.logout', {});
+  /** 在线期间向服务器同步最新存档状态 */
+  async syncSave(saveData: Record<string, unknown>): Promise<void> {
+    await this.request('player.sync', { saveData });
+  }
+
+  /** 页面卸载/关闭前同步投递最新存档帧（无需等待响应，服务端在断线存档前串行消费） */
+  flushSaveImmediate(saveData: Record<string, unknown>): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.player) return;
+    try {
+      this.ws.send(JSON.stringify({ type: 'player.sync', payload: { saveData } }));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async logout(saveData?: Record<string, unknown>): Promise<void> {
+    await this.request('auth.logout', saveData ? { saveData } : {});
+    this.uid = null;
     this.player = null;
     this.username = null;
   }
@@ -169,6 +185,7 @@ export class GameClient {
 
   private applyAuth(res: ServerEnvelope): AuthSuccessPayload {
     if (res.type !== 'auth.ok') throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    this.uid = res.payload.uid;
     this.username = res.payload.username;
     this.player = res.payload.player;
     return res.payload;
@@ -185,6 +202,7 @@ export class GameClient {
       }
     }
     if (msg.type === 'session.kicked') {
+      this.uid = null;
       this.player = null;
       this.username = null;
     }

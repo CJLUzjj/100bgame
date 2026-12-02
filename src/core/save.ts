@@ -81,8 +81,18 @@ function readUrPity(value: unknown, keys: string[], gifted: string[]): number {
   return keys.some((key) => !gifts.has(key) && loadPerson(key).tier === 4) ? -1 : 0;
 }
 
-export function load(): SaveData {
-  const fresh: SaveData = {
+export type GamePlayMode = 'offline' | 'online';
+export let playMode: GamePlayMode = 'offline';
+let onlineSyncHandler: ((snapshot: Record<string, unknown>) => void) | null = null;
+
+export function setOnlineSyncHandler(
+  handler: ((snapshot: Record<string, unknown>) => void) | null,
+): void {
+  onlineSyncHandler = handler;
+}
+
+export function freshSave(): SaveData {
+  return {
     keys: [],
     favorites: [],
     pending: null,
@@ -109,10 +119,13 @@ export function load(): SaveData {
     level: { lv: 1, charge: 0, tints: [] },
     parked: {},
   };
+}
+
+export function parseSaveData(input: unknown): SaveData {
+  const fresh = freshSave();
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return fresh;
+  const raw = input as Record<string, any>;
   try {
-    const rawStr = localStorage.getItem(STORE);
-    const raw = rawStr ? JSON.parse(rawStr) : null;
-    if (!raw || typeof raw !== 'object') return fresh;
     const keys: string[] = Array.isArray(raw.keys) ? [...new Set((raw.keys as unknown[]).filter(validKey))] : [];
     const present = new Set<string>(keys);
     const favorites: string[] = Array.isArray(raw.favorites)
@@ -306,14 +319,53 @@ export function load(): SaveData {
       urPity,
     };
   } catch {
-    storageIssue = true;
     return fresh;
+  }
+}
+
+export function load(): SaveData {
+  try {
+    const rawStr = localStorage.getItem(STORE);
+    storageIssue = false;
+    const raw: unknown = rawStr ? JSON.parse(rawStr) : null;
+    return parseSaveData(raw);
+  } catch {
+    storageIssue = true;
+    return freshSave();
   }
 }
 
 export const save: SaveData = load();
 
+export function serializeSave(): Record<string, unknown> {
+  return JSON.parse(JSON.stringify(save)) as Record<string, unknown>;
+}
+
+/** 切换到单机模式：与原始逻辑完全一致，使用 localStorage 读写 */
+export function switchToOfflineSave(): void {
+  playMode = 'offline';
+  const local = load();
+  Object.assign(save, local);
+  applyLevel();
+}
+
+/** 切换到在线模式：载入服务端下发的云端存档（为 null 时初始化新存档），不覆盖单机存档 */
+export function switchToOnlineSave(remoteSave: Record<string, unknown> | null | undefined): boolean {
+  playMode = 'online';
+  storageIssue = false;
+  const isNew = remoteSave === null || remoteSave === undefined;
+  const next = isNew ? freshSave() : parseSaveData(remoteSave);
+  Object.assign(save, next);
+  applyLevel();
+  return isNew;
+}
+
 export function storeSave(): void {
+  if (playMode === 'online') {
+    storageIssue = false;
+    onlineSyncHandler?.(serializeSave());
+    return;
+  }
   try {
     localStorage.setItem(STORE, JSON.stringify(save));
     storageIssue = false;

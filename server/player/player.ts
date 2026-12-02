@@ -1,24 +1,37 @@
-import type { AccountRecord } from '../account/accountStore.js';
 import type { PlayerDTO } from '../protocol.js';
 
 /**
- * 玩家运行时对象。
- * 迁移阶段一：仅包含玩家名字；后续阶段将逐步迁入 `src/core/save.ts` 中的存档状态
- * （卡牌收藏、货币、保底计数、奖杯进度等），并在此处提供领域操作方法。
+ * 玩家运行时对象（服务器在内存中通过 `uid` 索引在线玩家）。
+ * - 登录时从 MongoDB 加载存档构建 Player；
+ * - 在线期间接收客户端同步的最新存档状态保存在内存中；
+ * - 下线（断线 / 登出 / 被顶号 / 关服）时将内存存档持久化回 MongoDB。
  */
 export class Player {
-  constructor(
-    /** 所属账号 ID，同时作为玩家存档主键 */
-    readonly accountId: string,
-    public name: string,
-  ) {}
+  /** 是否存在尚未落盘的变更 */
+  dirty = false;
+  updatedAt: number;
 
-  /** 从账号记录创建或加载 Player（阶段一数据全部来自账号记录） */
-  static fromAccount(account: AccountRecord): Player {
-    return new Player(account.id, account.playerName);
+  constructor(
+    /** 玩家全局唯一自增 ID（服务器主键索引） */
+    readonly uid: number,
+    public name: string,
+    public saveData: Record<string, unknown> | null = null,
+    updatedAt = Date.now(),
+  ) {
+    this.updatedAt = updatedAt;
+  }
+
+  updateSave(saveData: Record<string, unknown>): void {
+    this.saveData = saveData;
+    this.updatedAt = Date.now();
+    this.dirty = true;
   }
 
   toDTO(): PlayerDTO {
-    return { name: this.name };
+    return {
+      uid: this.uid,
+      name: this.name,
+      saveData: this.saveData,
+    };
   }
 }

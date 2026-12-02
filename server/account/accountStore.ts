@@ -1,14 +1,12 @@
-import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import type { AccountDoc, MongoDatabase } from '../db/mongo.js';
 import { createLogger } from '../logger.js';
 
 const log = createLogger('accounts');
 
-/** 持久化的账号记录（阶段一：仅账号信息 + 玩家名字） */
+/** 持久化的账号记录（存储在 MongoDB `accounts` 集合，通过自增 `uid` 唯一标识） */
 export interface AccountRecord {
-  /** 账号唯一 ID（UUID），后续作为 Player 存档的主键 */
-  id: string;
+  /** 玩家全局唯一持久化自增 ID，服务器通过 uid 索引玩家 */
+  uid: number;
   /** 登录用户名（保留原始大小写用于展示） */
   username: string;
   /** 密码哈希（scrypt，详见 password.ts） */
@@ -26,117 +24,89 @@ export interface ResumeTokenRecord {
   expiresAt: number;
 }
 
-interface AccountFile {
-  version: 1;
-  accounts: AccountRecord[];
+function toRecord(doc: AccountDoc): AccountRecord {
+  return {
+    uid: doc.uid,
+    username: doc.username,
+    passwordHash: doc.passwordHash,
+    playerName: doc.playerName,
+    createdAt: doc.createdAt,
+    lastLoginAt: doc.lastLoginAt,
+    ...(doc.resumeTokens ? { resumeTokens: doc.resumeTokens } : {}),
+  };
+}
+
+function isDuplicateKeyError(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 11000;
 }
 
 /**
- * 基于 JSON 文件的账号仓库。
- * - 启动时整体加载到内存，按小写用户名建立索引；
- * - 写入串行化，采用「写临时文件 → rename」保证原子性，避免进程崩溃导致文件损坏。
- * 后续可替换为数据库实现，只需保持同样的方法签名。
+ * 基于 MongoDB 的账号仓库：
+ * - 注册时通过 `mongo.nextUid()` 分配持久化自增 `uid`；
+ * - 支持通过 `uid` 或大小写不敏感的 `username` 查询账号。
  */
 export class AccountStore {
-  private readonly file: string;
-  private readonly tmpFile: string;
-  private readonly byId = new Map<string, AccountRecord>();
-  private readonly byUsername = new Map<string, AccountRecord>();
-  private writeChain: Promise<void> = Promise.resolve();
-  private dirty = false;
-
-  constructor(private readonly dataDir: string) {
-    this.file = join(dataDir, 'accounts.json');
-    this.tmpFile = join(dataDir, 'accounts.json.tmp');
-  }
+  constructor(private readonly mongo: MongoDatabase) {}
 
   static usernameKey(username: string): string {
     return username.trim().toLowerCase();
   }
 
-  async load(): Promise<void> {
-    await mkdir(this.dataDir, { recursive: true });
-    let text: string;
-    try {
-      text = await readFile(this.file, 'utf8');
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-        log.info(`no account file yet, will create ${this.file}`);
-        return;
-      }
-      throw err;
-    }
-    const data = JSON.parse(text) as AccountFile;
-    if (data.version !== 1 || !Array.isArray(data.accounts)) {
-      throw new Error(`unsupported account file format: ${this.file}`);
-    }
-    for (const acc of data.accounts) this.index(acc);
-    log.info(`loaded ${this.byId.size} accounts`);
+  async count(): Promise<number> {
+    return this.mongo.accounts.estimatedDocumentCount();
   }
 
-  get size(): number {
-    return this.byId.size;
+  async findByUsername(username: string): Promise<AccountRecord | null> {
+    const doc = await this.mongo.accounts.findOne({
+      usernameLower: AccountStore.usernameKey(username),
+    });
+    return doc ? toRecord(doc) : null;
   }
 
-  findByUsername(username: string): AccountRecord | undefined {
-    return this.byUsername.get(AccountStore.usernameKey(username));
+  async findByUid(uid: number): Promise<AccountRecord | null> {
+    if (!Number.isSafeInteger(uid) || uid <= 0) return null;
+    const doc = await this.mongo.accounts.findOne({ uid });
+    return doc ? toRecord(doc) : null;
   }
 
-  findById(id: string): AccountRecord | undefined {
-    return this.byId.get(id);
-  }
-
-  /** 创建账号；用户名已存在时返回 null（调用方需保证校验与哈希已完成） */
+  /** 创建账号并生成持久化自增 uid；用户名已存在时返回 null */
   async create(input: { username: string; passwordHash: string; playerName: string }): Promise<AccountRecord | null> {
-    if (this.findByUsername(input.username)) return null;
+    const cleanUsername = input.username.trim();
+    const usernameLower = AccountStore.usernameKey(cleanUsername);
+    const existing = await this.mongo.accounts.findOne({ usernameLower });
+    if (existing) return null;
+
+    const uid = await this.mongo.nextUid();
     const now = Date.now();
-    const record: AccountRecord = {
-      id: randomUUID(),
-      username: input.username.trim(),
+    const doc: AccountDoc = {
+      uid,
+      username: cleanUsername,
+      usernameLower,
       passwordHash: input.passwordHash,
       playerName: input.playerName,
       createdAt: now,
       lastLoginAt: now,
+      resumeTokens: [],
     };
-    this.index(record);
-    await this.persist();
-    return record;
+    try {
+      await this.mongo.accounts.insertOne(doc);
+      log.info(`created account ${cleanUsername} with uid=${uid}`);
+      return toRecord(doc);
+    } catch (err) {
+      if (isDuplicateKeyError(err)) return null;
+      throw err;
+    }
   }
 
-  async update(id: string, patch: Partial<Omit<AccountRecord, 'id' | 'username'>>): Promise<AccountRecord | undefined> {
-    const record = this.byId.get(id);
-    if (!record) return undefined;
-    Object.assign(record, patch);
-    await this.persist();
-    return record;
-  }
-
-  /** 等待所有挂起写入完成（用于优雅关闭） */
-  async flush(): Promise<void> {
-    await this.writeChain;
-  }
-
-  private index(record: AccountRecord): void {
-    this.byId.set(record.id, record);
-    this.byUsername.set(AccountStore.usernameKey(record.username), record);
-  }
-
-  private persist(): Promise<void> {
-    // 合并短时间内的多次写入：若已有排队写入则复用
-    if (this.dirty) return this.writeChain;
-    this.dirty = true;
-    this.writeChain = this.writeChain
-      .catch(() => undefined)
-      .then(async () => {
-        this.dirty = false;
-        const data: AccountFile = { version: 1, accounts: [...this.byId.values()] };
-        await writeFile(this.tmpFile, JSON.stringify(data, null, 2), 'utf8');
-        await rename(this.tmpFile, this.file);
-      })
-      .catch((err: unknown) => {
-        log.error('failed to persist accounts', err);
-        throw err;
-      });
-    return this.writeChain;
+  async update(
+    uid: number,
+    patch: Partial<Omit<AccountRecord, 'uid' | 'username'>>,
+  ): Promise<AccountRecord | null> {
+    const updated = await this.mongo.accounts.findOneAndUpdate(
+      { uid },
+      { $set: patch },
+      { returnDocument: 'after' },
+    );
+    return updated ? toRecord(updated) : null;
   }
 }

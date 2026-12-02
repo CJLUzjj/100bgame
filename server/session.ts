@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
+import { createLogger } from './logger.js';
 import type { Player } from './player/player.js';
 import type { ErrorCode, ServerEnvelope, ServerMessageType, ServerPayloadMap } from './protocol.js';
-import { createLogger } from './logger.js';
 
 const log = createLogger('session');
 
@@ -20,7 +20,7 @@ export const CloseCode = {
 
 /**
  * 一个 WebSocket 连接对应一个 Session。
- * 连接建立即创建（state = connected），登录/注册成功后绑定 Player（state = authenticated）。
+ * 连接建立即创建（state = connected），登录/注册成功后按 uid 绑定 Player（state = authenticated）。
  */
 export class Session {
   readonly id = randomUUID();
@@ -41,8 +41,8 @@ export class Session {
     readonly remoteAddress: string,
   ) {}
 
-  get accountId(): string | null {
-    return this.player?.accountId ?? null;
+  get uid(): number | null {
+    return this.player?.uid ?? null;
   }
 
   get isOpen(): boolean {
@@ -67,11 +67,11 @@ export class Session {
 }
 
 /**
- * 会话管理器：维护所有在线 Session，以及 accountId -> Session 的唯一绑定（同账号单点登录）。
+ * 会话管理器：维护所有在线 Session，以及通过 `uid` 索引已登录会话（`uid -> Session` 单点登录绑定）。
  */
 export class SessionManager {
   private readonly sessions = new Map<string, Session>();
-  private readonly byAccount = new Map<string, Session>();
+  private readonly byUid = new Map<number, Session>();
 
   create(socket: WebSocket, remoteAddress: string): Session {
     const session = new Session(socket, remoteAddress);
@@ -84,8 +84,9 @@ export class SessionManager {
     return this.sessions.get(id);
   }
 
-  getByAccount(accountId: string): Session | undefined {
-    return this.byAccount.get(accountId);
+  /** 通过玩家 uid 查找其在线会话 */
+  getByUid(uid: number): Session | undefined {
+    return this.byUid.get(uid);
   }
 
   all(): IterableIterator<Session> {
@@ -97,41 +98,48 @@ export class SessionManager {
   }
 
   get authenticatedCount(): number {
-    return this.byAccount.size;
+    return this.byUid.size;
   }
 
   /**
-   * 将 Player 绑定到 Session。若该账号已在其他 Session 在线，则先将旧会话顶下线。
+   * 若指定 uid 已在其他会话登录，则将其顶下线并返回被解绑的旧 Player（以便先执行下线存档）
    */
-  bindPlayer(session: Session, player: Player): void {
-    if (session.player) this.unbindPlayer(session);
-    const previous = this.byAccount.get(player.accountId);
-    if (previous && previous !== session) {
-      log.info(`account ${player.accountId} logged in elsewhere, kicking session ${previous.id}`);
-      previous.send('session.kicked', { reason: 'logged in from another connection' });
-      this.unbindPlayer(previous);
-      previous.close(CloseCode.KICKED, 'kicked');
-    }
-    session.player = player;
-    session.state = 'authenticated';
-    this.byAccount.set(player.accountId, session);
+  kickByUid(uid: number, reason: string, exclude?: Session): Player | null {
+    const previous = this.byUid.get(uid);
+    if (!previous || previous === exclude) return null;
+    log.info(`uid ${uid} logged in elsewhere, kicking session ${previous.id}`);
+    previous.send('session.kicked', { reason });
+    const detached = this.unbindPlayer(previous);
+    previous.close(CloseCode.KICKED, 'kicked');
+    return detached;
   }
 
-  /** 解除 Session 与 Player 的绑定（登出或断线） */
-  unbindPlayer(session: Session): void {
-    const accountId = session.accountId;
-    if (accountId && this.byAccount.get(accountId) === session) {
-      this.byAccount.delete(accountId);
+  /** 将 Player 绑定到 Session，并按 uid 建立索引 */
+  bindPlayer(session: Session, player: Player): void {
+    if (session.player) this.unbindPlayer(session);
+    session.player = player;
+    session.state = 'authenticated';
+    this.byUid.set(player.uid, session);
+  }
+
+  /** 解除 Session 与 Player 的绑定，返回被解绑的 Player（供调用方执行下线存档） */
+  unbindPlayer(session: Session): Player | null {
+    const prevPlayer = session.player;
+    if (prevPlayer && this.byUid.get(prevPlayer.uid) === session) {
+      this.byUid.delete(prevPlayer.uid);
     }
     session.player = null;
     session.resumeToken = null;
     if (session.state === 'authenticated') session.state = 'connected';
+    return prevPlayer;
   }
 
-  remove(session: Session): void {
-    this.unbindPlayer(session);
+  /** 移除断开的会话并返回其绑定的 Player（若有） */
+  remove(session: Session): Player | null {
+    const prevPlayer = this.unbindPlayer(session);
     session.state = 'closed';
     this.sessions.delete(session.id);
     log.info(`session ${session.id} closed (online=${this.sessions.size})`);
+    return prevPlayer;
   }
 }

@@ -1,6 +1,7 @@
 import type { AccountService } from './account/accountService.js';
 import type { ServerConfig } from './config.js';
 import { createLogger } from './logger.js';
+import type { PlayerStore } from './player/playerStore.js';
 import type { ClientEnvelope, ClientMessageType, ClientPayloadMap } from './protocol.js';
 import type { Session, SessionManager } from './session.js';
 
@@ -11,6 +12,7 @@ export interface ServerContext {
   config: ServerConfig;
   sessions: SessionManager;
   accounts: AccountService;
+  players: PlayerStore;
 }
 
 export type Handler<K extends ClientMessageType> = (

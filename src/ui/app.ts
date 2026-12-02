@@ -69,6 +69,7 @@ import {
   levelShown,
   stepGoal,
   stepGrade,
+  syncTrophyFromSave,
   tn,
   trophyDay,
   trophyFirstRun,
@@ -145,6 +146,7 @@ import {
   packThumbs,
 } from '../render/packArt';
 import { portrait } from '../render/portrait';
+import { bootAuth } from './auth';
 import { icon, mountStaticIcons } from './icons';
 import { badge, exceededPercent, radarMarkup } from './radar';
 
@@ -4254,13 +4256,95 @@ export function bootApp(): void {
     showAbout();
   });
 
-  byId('langButton').addEventListener('click', () => {
-    sfx('nav');
+  function openLanguageDialog(): void {
     openDialog(
       '语言',
       `<div class="lang-list">${LANGS.map(([code, name]) => `<button type="button" class="lang-item${code === LANG ? ' on' : ''}" data-lang="${code}" lang="${code}">${name}</button>`).join('')}</div>`,
     );
+  }
+
+  byId('langButton').addEventListener('click', () => {
+    sfx('nav');
+    openLanguageDialog();
   });
+
+  function reloadFromSave(): void {
+    cancelChestFlights();
+    clearTrophyText();
+    clearTransientFx();
+    clearMouthFx();
+    endCeremony();
+    if (dialog.open) dialog.close();
+    levelDialogFrom = levelDialogTo = levelFrom = null;
+    levelDialog.classList.remove('in');
+    levelDialog.hidden = true;
+    blockForLevel(false);
+
+    bannerQueue = [];
+    bannerBusy = false;
+    trophyBanner.classList.remove('in');
+    trophyBanner.hidden = true;
+
+    chargeQueue = [];
+    activeChargeItems = [];
+    dockCharges = [];
+    fastTrophyItems = [];
+    fastTrophyRunning = false;
+    chargeBusy = false;
+    if (levelSoon) {
+      clearTimeout(levelSoon);
+      levelSoon = null;
+    }
+
+    statsOfKey.clear();
+    binderPage = 0;
+    viewed = null;
+    revealQueue = [];
+    openAllPending = false;
+    opening = false;
+    progress = 0;
+    setTear(0);
+    chestSeen = null;
+    chestUnlaunched = 0;
+    chestIncoming = {};
+    lastRenderedLv = -1;
+    dockReady = false;
+
+    syncTrophyFromSave();
+    applyLevel();
+    pending = savedPending();
+    pastName = save.pending?.name ?? '';
+
+    if (freshTimer) {
+      clearTimeout(freshTimer);
+      freshTimer = 0;
+    }
+    const isFresh = !save.draws && !save.keys.length;
+    document.body.classList.toggle('fresh', isFresh);
+
+    if (screen !== 'home') show('home');
+    packWrap.classList.toggle('has-interacted', save.guideSeen);
+    updateSound();
+    counters();
+    syncCurrentPack();
+    updateMarketDot();
+    renderLevel();
+    renderChest();
+    checkTrophies(trophyFirstRun);
+
+    if (
+      !save.draws &&
+      !save.keys.length &&
+      pending &&
+      pending.tier > 0 &&
+      !packKind(save.currentPack).famous
+    ) {
+      pending = null;
+      save.pending = null;
+      createPending();
+    }
+    requestAnimationFrame(fitDock);
+  }
 
   byId('dialogBody').addEventListener('click', (event) => {
     const b = (event.target as Element | null)?.closest<HTMLButtonElement>('[data-lang]');
@@ -4340,6 +4424,10 @@ export function bootApp(): void {
   paintLangButton();
   fitTitle();
   fitDock();
+  bootAuth({
+    onSaveReloaded: reloadFromSave,
+    onOpenLanguageDialog: openLanguageDialog,
+  });
   if (typeof window.requestIdleCallback === 'function') {
     window.requestIdleCallback(prepareCardBackArt);
   } else {

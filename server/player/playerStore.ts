@@ -1,0 +1,154 @@
+import type { AccountRecord } from '../account/accountStore.js';
+import type { MongoDatabase } from '../db/mongo.js';
+import { createLogger } from '../logger.js';
+import { Player } from './player.js';
+
+const log = createLogger('players');
+
+/** MongoDB `players` 集合中的玩家持久化文档结构 */
+export interface PlayerRecord {
+  /** 玩家唯一自增 ID（唯一索引） */
+  uid: number;
+  /** 玩家显示名称 */
+  name: string;
+  /** 游戏完整存档（SaveData JSON 对象；新注册尚未存档时为 null） */
+  saveData: Record<string, unknown> | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/**
+ * 玩家仓库与在线玩家索引管理器：
+ * - 通过 `uid` 索引所有在线 `Player` 对象；
+ * - 注册时在 MongoDB 初始化玩家记录；
+ * - 登录时按 `uid` 从 MongoDB 读取存档（登录读档）；
+ * - 下线时按 `uid` 将玩家最新存档写入 MongoDB（下线存档），并对同一 `uid` 串行化读写，防止刷新重连竞态。
+ */
+export class PlayerStore {
+  /** 在线玩家表：uid -> Player */
+  private readonly onlineByUid = new Map<number, Player>();
+  /** 同一 uid 的异步存档写入链，保证下线存档完成后才允许下一次登录读档 */
+  private readonly writeChains = new Map<number, Promise<void>>();
+
+  constructor(private readonly mongo: MongoDatabase) {}
+
+  /** 通过 uid 获取当前在线的 Player */
+  getOnlineByUid(uid: number): Player | undefined {
+    return this.onlineByUid.get(uid);
+  }
+
+  get onlineCount(): number {
+    return this.onlineByUid.size;
+  }
+
+  /** 注册成功时初始化玩家文档并返回 Player */
+  async createForAccount(account: AccountRecord): Promise<Player> {
+    await this.waitPendingWrite(account.uid);
+    const now = Date.now();
+    const doc: PlayerRecord = {
+      uid: account.uid,
+      name: account.playerName,
+      saveData: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await this.mongo.players.updateOne(
+      { uid: account.uid },
+      { $setOnInsert: doc },
+      { upsert: true },
+    );
+    log.info(`initialized player record uid=${account.uid} (${account.playerName})`);
+    return new Player(account.uid, account.playerName, null, now);
+  }
+
+  /** 登录/恢复会话时按 uid 从 MongoDB 读取玩家存档 */
+  async loadForAccount(account: AccountRecord): Promise<Player> {
+    await this.waitPendingWrite(account.uid);
+    const doc = await this.mongo.players.findOne({ uid: account.uid });
+    if (!doc) {
+      return this.createForAccount(account);
+    }
+    const name = account.playerName || doc.name;
+    log.info(
+      `loaded player save uid=${account.uid} (${name}, hasSave=${doc.saveData !== null})`,
+    );
+    return new Player(account.uid, name, doc.saveData ?? null, doc.updatedAt);
+  }
+
+  /** 标记玩家上线并加入 uid 索引表 */
+  bindOnline(player: Player): void {
+    this.onlineByUid.set(player.uid, player);
+  }
+
+  /**
+   * 玩家下线（断线 / 登出 / 被顶下线）：从在线表移除并将最新存档持久化到 MongoDB
+   */
+  saveOnOffline(player: Player): Promise<void> {
+    if (this.onlineByUid.get(player.uid) === player) {
+      this.onlineByUid.delete(player.uid);
+    }
+    return this.enqueueSave(player, 'offline');
+  }
+
+  /** 立即持久化指定玩家存档（如关服保存） */
+  flushPlayer(player: Player): Promise<void> {
+    return this.enqueueSave(player, 'flush');
+  }
+
+  /** 关服时将所有在线玩家存档落盘并等待全部写入完成 */
+  async flushAll(): Promise<void> {
+    const tasks: Promise<void>[] = [];
+    for (const player of this.onlineByUid.values()) {
+      tasks.push(this.enqueueSave(player, 'shutdown'));
+    }
+    for (const chain of this.writeChains.values()) {
+      tasks.push(chain);
+    }
+    await Promise.allSettled(tasks);
+  }
+
+  private async waitPendingWrite(uid: number): Promise<void> {
+    const pending = this.writeChains.get(uid);
+    if (pending) await pending.catch(() => undefined);
+  }
+
+  private enqueueSave(player: Player, reason: string): Promise<void> {
+    const uid = player.uid;
+    const prev = this.writeChains.get(uid) ?? Promise.resolve();
+    const snapshot = player.saveData;
+    const name = player.name;
+    const now = Date.now();
+
+    const next = prev
+      .catch(() => undefined)
+      .then(async () => {
+        await this.mongo.players.updateOne(
+          { uid },
+          {
+            $set: {
+              name,
+              saveData: snapshot,
+              updatedAt: now,
+            },
+            $setOnInsert: {
+              createdAt: now,
+            },
+          },
+          { upsert: true },
+        );
+        player.dirty = false;
+        log.info(`saved player uid=${uid} (${name}) on ${reason} (hasSave=${snapshot !== null})`);
+      })
+      .catch((err: unknown) => {
+        log.error(`failed to save player uid=${uid} on ${reason}`, err);
+      })
+      .finally(() => {
+        if (this.writeChains.get(uid) === next) {
+          this.writeChains.delete(uid);
+        }
+      });
+
+    this.writeChains.set(uid, next);
+    return next;
+  }
+}

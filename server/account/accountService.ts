@@ -40,12 +40,14 @@ export function normalizePlayerName(raw: unknown): string | null {
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
 
-/** 凭证格式：`<accountId>.<base64url 随机串>`，服务端只保存随机串的哈希 */
-function splitToken(token: unknown): { accountId: string; hash: string } | null {
+/** 凭证格式：`<uid>.<base64url 随机串>`，服务端通过 uid 定位账号并只保存随机串哈希 */
+function splitToken(token: unknown): { uid: number; hash: string } | null {
   if (typeof token !== 'string' || token.length > 200) return null;
   const dot = token.indexOf('.');
   if (dot <= 0 || dot === token.length - 1) return null;
-  return { accountId: token.slice(0, dot), hash: sha256(token.slice(dot + 1)) };
+  const uid = Number.parseInt(token.slice(0, dot), 10);
+  if (!Number.isSafeInteger(uid) || uid <= 0 || String(uid) !== token.slice(0, dot)) return null;
+  return { uid, hash: sha256(token.slice(dot + 1)) };
 }
 
 function liveTokens(account: AccountRecord, now = Date.now()): ResumeTokenRecord[] {
@@ -71,11 +73,11 @@ export class AccountService {
     }
     const name = normalizePlayerName(playerName) ?? user;
 
-    if (this.store.findByUsername(user)) {
+    if (await this.store.findByUsername(user)) {
       return { ok: false, code: 'USERNAME_TAKEN', message: 'username already exists' };
     }
     const passwordHash = await hashPassword(password as string);
-    // 哈希期间可能有并发注册同名账号，create 内部会再次检查
+    // 哈希期间可能有并发注册同名账号，create 内部通过唯一索引再次保证原子性
     const account = await this.store.create({ username: user, passwordHash, playerName: name });
     if (!account) return { ok: false, code: 'USERNAME_TAKEN', message: 'username already exists' };
     return { ok: true, account };
@@ -85,7 +87,7 @@ export class AccountService {
     if (typeof username !== 'string' || typeof password !== 'string' || password.length > PASSWORD_MAX) {
       return invalid('username and password are required');
     }
-    const account = this.store.findByUsername(username);
+    const account = await this.store.findByUsername(username);
     if (!account) {
       await burnPasswordCheck(password);
       return { ok: false, code: 'INVALID_CREDENTIALS', message: 'invalid username or password' };
@@ -93,42 +95,42 @@ export class AccountService {
     if (!(await verifyPassword(password, account.passwordHash))) {
       return { ok: false, code: 'INVALID_CREDENTIALS', message: 'invalid username or password' };
     }
-    await this.store.update(account.id, { lastLoginAt: Date.now() });
-    return { ok: true, account };
+    const updated = await this.store.update(account.uid, { lastLoginAt: Date.now() });
+    return { ok: true, account: updated ?? account };
   }
 
   /** 校验免密凭证；成功时吊销该凭证（调用方随后签发新凭证完成轮换） */
   async resume(token: unknown): Promise<AuthResult> {
     const parts = splitToken(token);
-    const account = parts ? this.store.findById(parts.accountId) : undefined;
+    const account = parts ? await this.store.findByUid(parts.uid) : null;
     const fail: AuthResult = { ok: false, code: 'INVALID_CREDENTIALS', message: 'login expired, please sign in again' };
     if (!parts || !account) return fail;
     const tokens = liveTokens(account);
     if (!tokens.some((t) => hashEquals(t.hash, parts.hash))) return fail;
-    await this.store.update(account.id, {
+    const updated = await this.store.update(account.uid, {
       lastLoginAt: Date.now(),
       resumeTokens: tokens.filter((t) => t.hash !== parts.hash),
     });
-    return { ok: true, account };
+    return { ok: true, account: updated ?? account };
   }
 
-  /** 为账号签发新的免密凭证，返回明文凭证（仅此一次） */
-  async issueToken(accountId: string): Promise<string> {
-    const account = this.store.findById(accountId);
-    if (!account) throw new Error(`account not found: ${accountId}`);
+  /** 为指定 uid 签发新的免密凭证，返回明文凭证（仅此一次） */
+  async issueToken(uid: number): Promise<string> {
+    const account = await this.store.findByUid(uid);
+    if (!account) throw new Error(`account not found for uid: ${uid}`);
     const secret = randomBytes(32).toString('base64url');
     const tokens = liveTokens(account);
     tokens.push({ hash: sha256(secret), expiresAt: Date.now() + RESUME_TOKEN_TTL_MS });
-    await this.store.update(accountId, { resumeTokens: tokens.slice(-RESUME_TOKEN_MAX) });
-    return `${accountId}.${secret}`;
+    await this.store.update(uid, { resumeTokens: tokens.slice(-RESUME_TOKEN_MAX) });
+    return `${uid}.${secret}`;
   }
 
   /** 吊销指定凭证（登出时调用） */
   async revokeToken(token: string): Promise<void> {
     const parts = splitToken(token);
-    const account = parts ? this.store.findById(parts.accountId) : undefined;
+    const account = parts ? await this.store.findByUid(parts.uid) : null;
     if (!parts || !account) return;
-    await this.store.update(account.id, {
+    await this.store.update(account.uid, {
       resumeTokens: liveTokens(account).filter((t) => t.hash !== parts.hash),
     });
   }

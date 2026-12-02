@@ -12,8 +12,16 @@ export const TROPHY_GRADES: [string, string][] = [
 ];
 export const TROPHY_ERAS = [-1000, 500, 1500, 1900];
 
-export const trophyFirstRun = !save.trophy || !save.trophy.n;
-{
+export let trophyFirstRun = !save.trophy || !save.trophy.n;
+
+export const levelShown: LevelState = {
+  lv: save.level.lv,
+  charge: save.level.charge,
+  tints: save.level.tints.slice(),
+};
+
+export function syncTrophyFromSave(): void {
+  trophyFirstRun = !save.trophy || !save.trophy.n;
   const old = save.trophy;
   save.trophy = {
     seen: old?.seen ?? {},
@@ -21,13 +29,11 @@ export const trophyFirstRun = !save.trophy || !save.trophy.n;
     kinds: old?.kinds ?? [],
     day: old?.day ?? '',
   };
+  levelShown.lv = save.level.lv;
+  levelShown.charge = save.level.charge;
+  levelShown.tints = save.level.tints.slice();
 }
-
-export const levelShown: LevelState = {
-  lv: save.level.lv,
-  charge: save.level.charge,
-  tints: save.level.tints.slice(),
-};
+syncTrophyFromSave();
 
 export const tn = (key: string): number => save.trophy?.n[key] ?? 0;
 

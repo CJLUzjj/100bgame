@@ -3,9 +3,12 @@ import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 import { AccountService } from './account/accountService.js';
 import { AccountStore } from './account/accountStore.js';
 import { config } from './config.js';
+import { MongoDatabase } from './db/mongo.js';
 import { handleLogin, handleLogout, handleRegister, handleResume } from './handlers/auth.js';
+import { handlePlayerSync } from './handlers/player.js';
 import { handlePing } from './handlers/session.js';
 import { createLogger } from './logger.js';
+import { PlayerStore } from './player/playerStore.js';
 import { parseClientEnvelope } from './protocol.js';
 import { Router, type ServerContext } from './router.js';
 import { CloseCode, SessionManager } from './session.js';
@@ -13,13 +16,17 @@ import { CloseCode, SessionManager } from './session.js';
 const log = createLogger('server');
 
 async function main(): Promise<void> {
-  const store = new AccountStore(config.dataDir);
-  await store.load();
+  const mongo = new MongoDatabase(config.mongoUri, config.mongoDbName, config.uidStart);
+  await mongo.connect();
+
+  const accountStore = new AccountStore(mongo);
+  const playerStore = new PlayerStore(mongo);
 
   const ctx: ServerContext = {
     config,
     sessions: new SessionManager(),
-    accounts: new AccountService(store),
+    accounts: new AccountService(accountStore),
+    players: playerStore,
   };
 
   const router = new Router(ctx, {
@@ -28,20 +35,29 @@ async function main(): Promise<void> {
     'auth.login': { requireAuth: false, handler: handleLogin },
     'auth.resume': { requireAuth: false, handler: handleResume },
     'auth.logout': { requireAuth: true, handler: handleLogout },
+    'player.sync': { requireAuth: true, handler: handlePlayerSync },
   });
 
   // HTTP 服务：提供健康检查，并承载 WebSocket 升级
   const http = createServer((req, res) => {
     if (req.url === '/health') {
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(
-        JSON.stringify({
-          ok: true,
-          sessions: ctx.sessions.size,
-          players: ctx.sessions.authenticatedCount,
-          accounts: store.size,
-        }),
-      );
+      void accountStore
+        .count()
+        .then((accounts) => {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              ok: true,
+              sessions: ctx.sessions.size,
+              players: ctx.players.onlineCount,
+              accounts,
+            }),
+          );
+        })
+        .catch(() => {
+          res.writeHead(500, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ ok: false }));
+        });
       return;
     }
     res.writeHead(404).end();
@@ -59,7 +75,7 @@ async function main(): Promise<void> {
       if (!session.player) session.close(CloseCode.AUTH_TIMEOUT, 'auth timeout');
     }, config.unauthenticatedTimeoutMs);
 
-    // 串行处理同一会话的消息，保证请求按到达顺序执行
+    // 串行处理同一会话的消息，保证请求与断线存档按到达顺序执行
     let queue: Promise<void> = Promise.resolve();
 
     socket.on('pong', () => {
@@ -81,7 +97,14 @@ async function main(): Promise<void> {
 
     socket.on('close', () => {
       clearTimeout(authTimer);
-      ctx.sessions.remove(session);
+      queue = queue
+        .catch(() => undefined)
+        .then(async () => {
+          const detached = ctx.sessions.remove(session);
+          if (detached) {
+            await ctx.players.saveOnOffline(detached);
+          }
+        });
     });
 
     socket.on('error', (err) => {
@@ -105,7 +128,9 @@ async function main(): Promise<void> {
   }, config.heartbeatIntervalMs);
 
   http.listen(config.port, config.host, () => {
-    log.info(`listening on ws://${config.host}:${config.port}${config.wsPath} (data: ${config.dataDir})`);
+    log.info(
+      `listening on ws://${config.host}:${config.port}${config.wsPath} (mongo: ${config.mongoUri}/${config.mongoDbName})`,
+    );
   });
 
   let shuttingDown = false;
@@ -114,10 +139,11 @@ async function main(): Promise<void> {
     shuttingDown = true;
     log.info(`${signal} received, shutting down`);
     clearInterval(heartbeat);
+    await ctx.players.flushAll();
     for (const session of ctx.sessions.all()) session.close(CloseCode.SHUTDOWN, 'server shutdown');
     wss.close();
     http.close();
-    await store.flush().catch(() => undefined);
+    await mongo.close().catch(() => undefined);
     process.exit(0);
   };
   process.on('SIGINT', () => void shutdown('SIGINT'));

@@ -1,8 +1,10 @@
 # 服务器与网络通信模块详解（`server/` · `src/net/`）
 
-本项目正从「纯前端单机 + localStorage 存档」逐步迁移到「客户端 + 权威服务器」架构。本文档描述 **迁移阶段一** 已完成的内容：基于 WebSocket 的连接会话框架与基础账号登录/注册。
+本项目采用「客户端 + WebSocket 游戏服务器 + MongoDB」架构，同时保留离线单机模式。本文档描述服务器模块结构、自增 `uid` 账号体系以及在线读档/下线存档机制。
 
-> 当前阶段：服务器只存储 **账号信息**，Player 对象只包含 **玩家名字**。游戏 UI 仍以 `src/core/save.ts` 的本地存档运行，`src/net/gameClient.ts` 已就绪但尚未接入 UI。
+> 当前架构：
+> - **单机模式**：与纯前端版本完全一致，读写浏览器本地 `localStorage`；
+> - **在线模式**：注册时由 MongoDB `counters` 集合原子生成持久化自增 `uid`，服务器以 `uid` 唯一索引玩家；登录/恢复会话时从 MongoDB `players` 集合读档，下线（断线 / 登出 / 顶号 / 关服）时自动将最新进度写回 MongoDB。
 
 ---
 
@@ -194,8 +196,10 @@ npm run server:smoke      # 冒烟测试（需服务器已启动，SERVER_URL �
 | `HOST` | `0.0.0.0` | 监听地址 |
 | `PORT` | `8787` | 监听端口 |
 | `WS_PATH` | `/ws` | WebSocket 路径 |
-| `DATA_DIR` | `server/data`（编译后为 `dist-server/data`） | 数据目录 |
-| `WS_MAX_PAYLOAD` | `16384` | 单条消息最大字节 |
+| `MONGO_URI` | `mongodb://127.0.0.1:27017` | MongoDB 连接地址 |
+| `MONGO_DB_NAME` | `card_game` | MongoDB 数据库名称 |
+| `UID_START` | `10001` | 玩家持久化自增 `uid` 起始值 |
+| `WS_MAX_PAYLOAD` | `2097152` | 单条消息最大字节（默认 2MB） |
 | `WS_HEARTBEAT_MS` | `30000` | 协议心跳间隔 |
 | `AUTH_TIMEOUT_MS` | `300000` | 未登录超时 |
 | `AUTH_MAX_FAILURES` | `5` | 窗口内最大认证失败次数 |
