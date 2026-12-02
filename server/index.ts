@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage } from 'node:http';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 import { AccountService } from './account/accountService.js';
 import { AccountStore } from './account/accountStore.js';
-import { config } from './config.js';
+import { config, redactMongoUri } from './config.js';
 import { MongoDatabase } from './db/mongo.js';
 import { handleLogin, handleLogout, handleRegister, handleResume } from './handlers/auth.js';
 import { handlePlayerSync } from './handlers/player.js';
@@ -16,6 +16,9 @@ import { CloseCode, SessionManager } from './session.js';
 const log = createLogger('server');
 
 async function main(): Promise<void> {
+  if (config.configPath) {
+    log.info(`loaded config from ${config.configPath}`);
+  }
   const mongo = new MongoDatabase(config.mongoUri, config.mongoDbName, config.uidStart);
   await mongo.connect();
 
@@ -129,7 +132,7 @@ async function main(): Promise<void> {
 
   http.listen(config.port, config.host, () => {
     log.info(
-      `listening on ws://${config.host}:${config.port}${config.wsPath} (mongo: ${config.mongoUri}/${config.mongoDbName})`,
+      `listening on ws://${config.host}:${config.port}${config.wsPath} (mongo: ${redactMongoUri(config.mongoUri)}/${config.mongoDbName})`,
     );
   });
 

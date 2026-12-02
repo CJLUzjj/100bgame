@@ -114,8 +114,11 @@
 - `dramaScore(person)` & `drawDramaticPack(...)`：维护长度为 20 的**戏剧度节拍队列（Drama Queue）**，避免连续多包全是平淡白板卡——在关键节拍点自动挑选身世反差大、长寿、带稀有单项或心愿动人的个体。
 - `giftId(slot)`：从 `REGIONAL_RESERVES` 压缩流中解码指定稀有度槽位的真实人物编号。
 
-### 7. `src/core/save.ts` —— 存档状态、保底与集市逻辑
-- **持久化**：使用 `localStorage` 键名 `human-archive-pixel-2`（与原版完全一致），`load()` 对所有字段做严格边界校验与旧版存档兼容迁移。
+### 7. `src/core/save.ts` —— 存档状态、双模式同步、保底与集市逻辑
+- **单机 / 在线双模式持久化**：
+  - 通过 `playMode`（`'offline' | 'online'`）区分运行模式，两者存档完全隔离、互不覆盖；
+  - 单机模式读写浏览器 `localStorage` 键 `human-archive-pixel-2`（与原版完全一致），`parseSaveData()` / `load()` 对所有字段做严格边界校验与旧版存档兼容迁移；
+  - 在线模式通过 `switchToOnlineSave(remoteSave)` 载入服务器下发的 MongoDB 云端存档（新账号为 `null` 时初始化 `freshSave()`），调用 `storeSave()` 时不再写本地 `localStorage`，而是经 `setOnlineSyncHandler` 回调触发 `serializeSave()` 上云同步；`switchToOfflineSave()` 可随时无缝切回本地单机存档。
 - **三级保底机制**：
   - 新手首卡保护：第 1 包必为 `N`（让新玩家感受真实普通人基调）；
   - `pity` / `pitySR`：第 2 包后若仍未出过 `R` 或 `SR`，每包静默累加 `+20% R` / `+2% SR` 直至首次出货后永久关闭；

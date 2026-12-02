@@ -1,10 +1,9 @@
-type Level = 'debug' | 'info' | 'warn' | 'error';
+import { config, type LogLevel } from './config.js';
 
-const order: Record<Level, number> = { debug: 10, info: 20, warn: 30, error: 40 };
-const envLevel = (process.env.LOG_LEVEL ?? 'info') as Level;
-const minLevel = order[envLevel] ?? order.info;
+const order: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
+const minLevel = order[config.logLevel] ?? order.info;
 
-function emit(level: Level, scope: string, msg: string, extra?: unknown): void {
+function emit(level: LogLevel, scope: string, msg: string, extra?: unknown): void {
   if (order[level] < minLevel) return;
   const line = `${new Date().toISOString()} ${level.toUpperCase().padEnd(5)} [${scope}] ${msg}`;
   const out = level === 'error' || level === 'warn' ? console.error : console.log;
@@ -19,7 +18,7 @@ export interface Logger {
   error(msg: string, extra?: unknown): void;
 }
 
-/** 创建带作用域前缀的简易日志器（LOG_LEVEL 环境变量控制最低输出等级） */
+/** 创建带作用域前缀的简易日志器（由 server/config.json 的 logLevel 或 LOG_LEVEL 环境变量控制） */
 export function createLogger(scope: string): Logger {
   return {
     debug: (m, e) => emit('debug', scope, m, e),

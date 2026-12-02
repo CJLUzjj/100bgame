@@ -1,5 +1,6 @@
 import { MongoClient, type Collection, type Db } from 'mongodb';
 import type { AccountRecord } from '../account/accountStore.js';
+import { redactMongoUri } from '../config.js';
 import { createLogger } from '../logger.js';
 import type { PlayerRecord } from '../player/playerStore.js';
 
@@ -72,7 +73,7 @@ export class MongoDatabase {
       { upsert: true },
     );
 
-    log.info(`connected to MongoDB ${this.uri} (db: ${this.dbName})`);
+    log.info(`connected to MongoDB ${redactMongoUri(this.uri)} (db: ${this.dbName})`);
   }
 
   /**

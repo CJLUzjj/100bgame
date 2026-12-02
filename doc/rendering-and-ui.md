@@ -108,6 +108,11 @@ stateDiagram-v2
   - 禁用双指缩放手势干扰，同时完整保留图鉴、市场、奖杯列表的原生单指顺滑滚动；
   - 监听 `langchange` 与 `resize` 自动调整主标题（`fitTitle`）和底部导航栏字号（`fitDock`），保证德语、俄语、印尼语等长单词语言永不撑破布局。
 
-### 3. `src/styles/fonts.css` & `src/styles/game.css`
+### 3. `src/ui/auth.ts` —— 登录、账号管理与云存档调度（`bootAuth`）
+- **入口门户与双模式切换**：在主应用启动后挂载贴合纸质档案视觉风格的登录/注册弹窗（`#authGate`），下方常驻「单机模式」入口；登录后在顶部显示在线状态/UID 徽标，点击可打开账号面板执行「退出登录并保存」或切换模式。
+- **免密恢复与断线重连**：将服务端签发的 `resumeToken` 保存至 `localStorage`（`archive-auth-token`），刷新后自动发起 `auth.resume` 恢复会话与云存档；遇到非主动断开且非被顶号（`4001`）的掉线时，按指数退避自动重连并补发未同步的存档变更。
+- **在线存档防抖与下线前刷新**：向 `src/core/save.ts` 注册 `setOnlineSyncHandler`，在线操作产生存档变化时以 `150ms` 防抖调用 `client.syncSave`；同时监听 `pagehide`、`beforeunload` 及页面隐藏（`visibilitychange`），通过 `client.flushSaveImmediate` 同步投递最新存档帧，确保服务端断线时将最新进度落盘至 MongoDB。
+
+### 4. `src/styles/fonts.css` & `src/styles/game.css`
 - **`fonts.css`**：声明 `Archive` 字体族（`400` 与 `750` 两个字重，关联 `/fonts/Archive-Regular.woff` 与 `/fonts/Archive-750.woff`）。
-- **`game.css`**：完整承载游戏的浅色羊皮纸桌面视觉体系、五档稀有度边框材质（特别是 `SSR` 金色星光闪烁与 `UR` 锥形渐变旋转光晕 + 彩虹内框）、3D 翻牌透视变换、卡堆叠放阴影、模态框毛玻璃过渡与响应式容器查询（`cqi`）排版。
+- **`game.css`**：完整承载游戏的浅色羊皮纸桌面视觉体系、五档稀有度边框材质（特别是 `SSR` 金色星光闪烁与 `UR` 锥形渐变旋转光晕 + 彩虹内框）、3D 翻牌透视变换、卡堆叠放阴影、登录/账号模态框、毛玻璃过渡与响应式容器查询（`cqi`）排版。
