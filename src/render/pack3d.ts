@@ -1069,7 +1069,11 @@ export function drawSwapLayer(
   key: string,
 ): void {
   const { gl, u, canvas } = layer;
-  const dpr = canvas.width / innerWidth;
+  const lr = canvas.getBoundingClientRect();
+  const cssW = lr.width || document.documentElement.clientWidth || innerWidth;
+  const cssH = lr.height || document.documentElement.clientHeight || innerHeight;
+  const scaleX = canvas.width / Math.max(1, cssW);
+  const scaleY = canvas.height / Math.max(1, cssH);
   const { yaw, pitch, roll } = pose;
   const cy = Math.cos(yaw);
   const sy = Math.sin(yaw);
@@ -1080,10 +1084,10 @@ export function drawSwapLayer(
   gl.viewport(0, 0, canvas.width, canvas.height);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.viewport(
-    Math.round(rect.x * dpr),
-    Math.round(canvas.height - (rect.y + rect.h) * dpr),
-    Math.max(1, Math.round(rect.w * dpr)),
-    Math.max(1, Math.round(rect.h * dpr)),
+    Math.round((rect.x - lr.left) * scaleX),
+    Math.round(canvas.height - (rect.y - lr.top + rect.h) * scaleY),
+    Math.max(1, Math.round(rect.w * scaleX)),
+    Math.max(1, Math.round(rect.h * scaleY)),
   );
   gl.uniformMatrix3fv(u.uM, false, [
     cy * cz + sy * sx * sz,
@@ -1169,8 +1173,10 @@ export function runPackSwap({
   }
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   for (const L of layers) {
-    const w = Math.round(innerWidth * dpr);
-    const h = Math.round(innerHeight * dpr);
+    const cssW = L.canvas.clientWidth || document.documentElement.clientWidth || innerWidth;
+    const cssH = L.canvas.clientHeight || document.documentElement.clientHeight || innerHeight;
+    const w = Math.max(1, Math.round(cssW * dpr));
+    const h = Math.max(1, Math.round(cssH * dpr));
     if (L.canvas.width !== w || L.canvas.height !== h) {
       L.canvas.width = w;
       L.canvas.height = h;

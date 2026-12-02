@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import type { IncrementalMutation } from '../../server/protocol.ts';
 import type {
   Identity,
@@ -438,6 +439,47 @@ export function switchToOfflineSave(): void {
   const local = load();
   Object.assign(save, local);
   applyLevel();
+  applyDevPacks();
+}
+
+/** Dev-only URL helper (`?devPacks=base:1:100,superRare:10:2&devChests=3`) for standalone testing. */
+function applyDevPacks(): void {
+  if (!import.meta.env.DEV || typeof location === 'undefined') return;
+  const params = new URLSearchParams(location.search);
+  const raw = params.get('devPacks');
+  const rawChests = params.get('devChests');
+  if (!raw && !rawChests) return;
+  let changed = false;
+  let firstPack = '';
+  if (raw) {
+    for (const part of raw.split(',')) {
+      const segs = part.trim().split(':');
+      if (segs.length !== 3) continue;
+      const packKey = `${segs[0]}:${segs[1]}`;
+      const count = Math.floor(Number(segs[2]));
+      if (!validPackKey(packKey) || !Number.isFinite(count) || count <= 0) continue;
+      save.packs[packKey] = (save.packs[packKey] ?? 0) + count;
+      if (!firstPack) firstPack = packKey;
+      changed = true;
+    }
+    if (firstPack) save.currentPack = firstPack;
+  }
+  if (rawChests) {
+    const chests = Math.floor(Number(rawChests));
+    if (Number.isFinite(chests) && chests > 0) {
+      save.chests = (save.chests ?? 0) + chests;
+      changed = true;
+    }
+  }
+  if (changed) writeOfflineSave();
+  params.delete('devPacks');
+  params.delete('devChests');
+  const cleanSearch = params.toString();
+  history.replaceState(
+    null,
+    '',
+    `${location.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${location.hash}`,
+  );
 }
 
 /** 切换到在线模式：载入服务端下发的云端存档（为 null 时初始化新存档），不覆盖单机存档 */
