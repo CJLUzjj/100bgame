@@ -7,7 +7,10 @@ import type {
   ClientMessageType,
   ClientPayloadMap,
   ErrorCode,
+  GiftEventPayload,
+  GiftTransferDTO,
   IncrementalMutation,
+  LevelDTO,
   PlayerDTO,
   PlayerShowcaseDTO,
   PlayerSummaryDTO,
@@ -323,6 +326,49 @@ export class GameClient {
   async reportPvpBattle(payload: ClientPayloadMap['pvp.report']): Promise<PvpReportResultPayload> {
     const res = await this.request('pvp.report', payload);
     if (res.type !== 'pvp.report.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 赠送卡片（扣除卡片并暂存 1 小时，返回赠送码与最新存档版本号） */
+  async sendGift(key: string): Promise<{ transfer: GiftTransferDTO; rev: number; updatedAt: number }> {
+    const res = await this.request('gift.send', { key });
+    if (res.type !== 'gift.send.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 按赠送码查询卡片预览 */
+  async lookupGift(code: string): Promise<{ transfer: GiftTransferDTO; alreadyOwned: boolean }> {
+    const res = await this.request('gift.lookup', { code });
+    if (res.type !== 'gift.lookup.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 按赠送码领取卡片（原子抢占，无每日上限） */
+  async claimGift(
+    code: string,
+    extra?: { level?: LevelDTO; chests?: number },
+  ): Promise<{ transfer: GiftTransferDTO; rev: number; updatedAt: number }> {
+    const res = await this.request('gift.claim', {
+      code,
+      ...(extra?.level !== undefined ? { level: extra.level } : {}),
+      ...(extra?.chests !== undefined ? { chests: extra.chests } : {}),
+    });
+    if (res.type !== 'gift.claim.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 拉取我送出的暂存中礼物与近期记录 */
+  async listGifts(): Promise<{ pending: GiftTransferDTO[]; history: GiftTransferDTO[] }> {
+    const res = await this.request('gift.list', {});
+    if (res.type !== 'gift.list.ok') {
       throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
     }
     return res.payload;

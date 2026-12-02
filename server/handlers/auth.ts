@@ -98,6 +98,13 @@ async function runAuth(
     const kicked = ctx.sessions.kickByUid(account.uid, 'logged in from another connection', session);
     if (kicked) await ctx.players.saveOnOffline(kicked);
 
+    // 登录读档前先结算该玩家超时未领的暂存礼物，确保自动退回的卡片立即可见
+    if (action !== 'register' && ctx.gifts) {
+      await ctx.gifts.processExpiredForSender(account.uid).catch((err: unknown) => {
+        log.warn(`failed to settle expired gifts for uid=${account.uid}: ${err instanceof Error ? err.message : String(err)}`);
+      });
+    }
+
     // 登录时读档（注册则初始化空存档）
     const player =
       action === 'register'

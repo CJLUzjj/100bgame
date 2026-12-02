@@ -35,6 +35,26 @@ export interface ArenaProfileDoc extends PvpProfileDTO {}
 
 export interface ArenaBattleDoc extends PvpBattleLogDTO {}
 
+/** 礼物赠送暂存表文档：送出后暂存于此，1 小时无人领取自动退回原持有者 */
+export interface GiftTransferDoc {
+  /** 唯一赠送码（例如 ABCD-EFGH，唯一索引） */
+  code: string;
+  senderUid: number;
+  senderName: string;
+  cardKey: string;
+  wishId?: number;
+  pastLife?: string;
+  wasFavorite: boolean;
+  wasGifted: boolean;
+  status: 'pending' | 'claimed' | 'returned';
+  createdAt: number;
+  expiresAt: number;
+  claimedByUid?: number;
+  claimedByName?: string;
+  claimedAt?: number;
+  returnedAt?: number;
+}
+
 const UID_COUNTER_ID = 'player_uid';
 
 /**
@@ -46,6 +66,7 @@ const UID_COUNTER_ID = 'player_uid';
  * - `friendships`:     双向好友关系表（uidA < uidB 唯一索引）
  * - `arena_profiles`:  异步 PvP 竞技场防守阵容与积分表（uid 唯一索引，rating 降序索引）
  * - `arena_battles`:   异步 PvP 对战记录与回放种子表
+ * - `gift_transfers`:  卡片赠送暂存表（code 唯一索引，1 小时超时自动退回原持有者）
  */
 export class MongoDatabase {
   readonly client: MongoClient;
@@ -94,6 +115,10 @@ export class MongoDatabase {
     return this.db.collection<ArenaBattleDoc>('arena_battles');
   }
 
+  get giftTransfers(): Collection<GiftTransferDoc> {
+    return this.db.collection<GiftTransferDoc>('gift_transfers');
+  }
+
   async connect(): Promise<void> {
     await this.client.connect();
     this.database = this.client.db(this.dbName);
@@ -112,6 +137,9 @@ export class MongoDatabase {
       this.arenaProfiles.createIndex({ rating: -1, updatedAt: -1 }),
       this.arenaBattles.createIndex({ attackerUid: 1, at: -1 }),
       this.arenaBattles.createIndex({ defenderUid: 1, at: -1 }),
+      this.giftTransfers.createIndex({ code: 1 }, { unique: true }),
+      this.giftTransfers.createIndex({ status: 1, expiresAt: 1 }),
+      this.giftTransfers.createIndex({ senderUid: 1, status: 1, createdAt: -1 }),
     ]);
 
     // 初始化自增 UID 计数器（仅首次不存在时写入起始值 uidStart - 1，重启不会重置）

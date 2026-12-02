@@ -371,6 +371,40 @@ export function bootAuth(loader: GameLoaderController): void {
         getPvpOpponent: (uid) => client.getPvpOpponent(uid),
         reportPvpBattle: (payload) => client.reportPvpBattle(payload),
       });
+      readyBridge.attachGiftTransport({
+        isOnline: () => readyBridge.getPlayMode() === 'online' && client.state === 'open' && !!client.player,
+        openLoginGate: () => showGate('login'),
+        sendGift: async (key) => {
+          if (hasUnsyncedChanges || syncTimer !== null) {
+            clearSyncTimer();
+            const syncedRev = await client.syncSave(readyBridge.serializeSave());
+            expectedRev = syncedRev;
+            hasUnsyncedChanges = false;
+          }
+          const res = await client.sendGift(key);
+          expectedRev = Math.max(expectedRev, res.rev);
+          return res;
+        },
+        lookupGift: (code) => client.lookupGift(code),
+        claimGift: async (code, extra) => {
+          const res = await client.claimGift(code, extra);
+          expectedRev = Math.max(expectedRev, res.rev);
+          return res;
+        },
+        listGifts: () => client.listGifts(),
+        onGiftEvent: (fn) =>
+          client.on('gift.event', (ev) => {
+            fn(ev);
+            if (ev.kind === 'returned') {
+              if (typeof ev.rev === 'number' && ev.rev > expectedRev) {
+                expectedRev = ev.rev;
+              }
+              if (resyncInFlight) {
+                resyncQueued = true;
+              }
+            }
+          }),
+      });
     }
     return readyBridge;
   }

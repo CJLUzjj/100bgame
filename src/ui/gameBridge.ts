@@ -1,6 +1,9 @@
 import type {
   ClientPayloadMap,
+  GiftEventPayload,
+  GiftTransferDTO,
   IncrementalMutation,
+  LevelDTO,
   PlayerShowcaseDTO,
   PlayerSummaryDTO,
   PvpOpponentDTO,
@@ -55,6 +58,19 @@ export interface PvpTransport {
   reportPvpBattle: (payload: ClientPayloadMap['pvp.report']) => Promise<PvpReportResultPayload>;
 }
 
+export interface GiftTransport {
+  isOnline: () => boolean;
+  openLoginGate: () => void;
+  sendGift: (key: string) => Promise<{ transfer: GiftTransferDTO; rev: number; updatedAt: number }>;
+  lookupGift: (code: string) => Promise<{ transfer: GiftTransferDTO; alreadyOwned: boolean }>;
+  claimGift: (
+    code: string,
+    extra?: { level?: LevelDTO; chests?: number },
+  ) => Promise<{ transfer: GiftTransferDTO; rev: number; updatedAt: number }>;
+  listGifts: () => Promise<{ pending: GiftTransferDTO[]; history: GiftTransferDTO[] }>;
+  onGiftEvent: (fn: (payload: GiftEventPayload) => void) => () => void;
+}
+
 export interface GameRuntimeBridge {
   getPlayMode: () => 'offline' | 'online';
   serializeSave: () => Record<string, unknown>;
@@ -62,6 +78,7 @@ export interface GameRuntimeBridge {
   setOnlineMutationHandler: (handler: ((mutation: IncrementalMutation) => void) | null) => void;
   attachSocialTransport: (transport: SocialTransport) => void;
   attachPvpTransport: (transport: PvpTransport) => void;
+  attachGiftTransport: (transport: GiftTransport) => void;
   onAuthStateChanged: () => void;
   switchToOfflineSave: () => void;
   switchToOnlineSave: (remoteSave: Record<string, unknown> | null | undefined) => boolean;

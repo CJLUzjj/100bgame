@@ -98,14 +98,17 @@ export function giftPicture(
   g.fillStyle = '#ffffff';
   g.fillRect(x, y, size, size);
 
-  const data = giftSeal.bits(code);
+  const transferBits = giftSeal.encodeTransferBits(code);
+  const data = transferBits ?? giftSeal.bits(code);
   g.fillStyle = '#000000';
   for (let i = 0; i < n * n; i++) {
     const bit = i < 125 ? data[i] : i % 2;
     if (bit) g.fillRect(x + (i % n) * cell, y + Math.floor(i / n) * cell, cell, cell);
   }
   g.fillStyle = light ? '#ffffff' : '#231c3a';
-  g.font = '700 21px ui-monospace,Menlo,Consolas,monospace';
+  g.font = transferBits
+    ? '800 32px ui-monospace,Menlo,Consolas,monospace'
+    : '700 21px ui-monospace,Menlo,Consolas,monospace';
   g.fillText(code, GIFT_W / 2, 748);
   return c;
 }
@@ -201,6 +204,8 @@ export function readGiftPicture(image: HTMLImageElement): string | null {
       for (let i = 0; i < 125; i++) {
         list.push(at(x0 + (1.5 + (i % 12)) * cw, y0 + (1.5 + Math.floor(i / 12)) * ch) < 128 ? 1 : 0);
       }
+      const transferCode = giftSeal.decodeTransferBits(list);
+      if (transferCode) return transferCode;
       const code = giftSeal.fromBits(list);
       if (giftSeal.decode(code)) return code;
     }

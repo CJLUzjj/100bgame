@@ -232,6 +232,36 @@ export interface PvpReportResultPayload {
   profile: PvpProfileDTO;
 }
 
+/* ===================== 卡片赠送暂存（1 小时超时退回）数据结构 ===================== */
+
+export type GiftTransferStatus = 'pending' | 'claimed' | 'returned';
+
+export interface GiftTransferDTO {
+  code: string;
+  senderUid: number;
+  senderName: string;
+  cardKey: string;
+  wishId?: number;
+  pastLife?: string;
+  wasFavorite?: boolean;
+  wasGifted?: boolean;
+  status: GiftTransferStatus;
+  createdAt: number;
+  expiresAt: number;
+  claimedByUid?: number;
+  claimedByName?: string;
+  claimedAt?: number;
+  returnedAt?: number;
+}
+
+export interface GiftEventPayload {
+  kind: 'claimed' | 'returned';
+  transfer: GiftTransferDTO;
+  /** kind === 'returned' 时携带服务端更新后的存档版本号，用于前端同步对齐 */
+  rev?: number;
+  updatedAt?: number;
+}
+
 /* ===================== Client -> Server 请求负载 ===================== */
 
 export interface ClientPayloadMap {
@@ -309,15 +339,6 @@ export interface ClientPayloadMap {
     key: string;
     favorite: boolean;
   };
-  /** 领取他人分享的礼物卡 */
-  'gift.claim': {
-    key: string;
-    wishId?: number;
-    giftDay: GiftDayDTO;
-    level: LevelDTO;
-    chests: number;
-    trophyGifts: number;
-  };
   /** 市场货架定时刷新 */
   'market.restock': {
     market: MarketDTO;
@@ -351,6 +372,25 @@ export interface ClientPayloadMap {
   'settings.sound': {
     sound: boolean;
   };
+
+  /* ---------- 卡片赠送暂存与凭证码领取 RPC（服务端权威） ---------- */
+
+  /** 赠送卡片：扣除卡片并暂存 1 小时，返回唯一赠送码（不允许撤回，超时自动退回） */
+  'gift.send': {
+    key: string;
+  };
+  /** 按赠送码查询暂存卡片信息（领取前预览） */
+  'gift.lookup': {
+    code: string;
+  };
+  /** 按赠送码原子领取卡片（无每日上限） */
+  'gift.claim': {
+    code: string;
+    level?: LevelDTO;
+    chests?: number;
+  };
+  /** 拉取我送出的暂存礼物与近期记录 */
+  'gift.list': Record<string, never>;
 
   /* ---------- 社交、好友与展柜只读查询 RPC ---------- */
 
@@ -424,7 +464,6 @@ export type IncrementalRpcType =
   | 'pack.select'
   | 'chest.open'
   | 'card.favorite'
-  | 'gift.claim'
   | 'market.restock'
   | 'market.claim'
   | 'trophy.unlock'
@@ -462,6 +501,11 @@ export type ErrorCode =
   | 'NOT_FOUND'
   | 'RATE_LIMITED'
   | 'SERVER_FULL'
+  | 'CARD_IN_LINEUP'
+  | 'GIFT_CLAIMED'
+  | 'GIFT_EXPIRED'
+  | 'GIFT_SELF'
+  | 'ALREADY_OWNED'
   | 'VERSION_CONFLICT'
   | 'INTERNAL_ERROR';
 
@@ -501,6 +545,30 @@ export interface ServerPayloadMap {
     rev: number;
     action?: IncrementalRpcType | 'player.sync';
   };
+  /** 卡片赠送成功（已扣除原持有者卡片并写入暂存表） */
+  'gift.send.ok': {
+    transfer: GiftTransferDTO;
+    rev: number;
+    updatedAt: number;
+  };
+  /** 赠送码查询结果（领取前预览） */
+  'gift.lookup.ok': {
+    transfer: GiftTransferDTO;
+    alreadyOwned: boolean;
+  };
+  /** 赠送卡片领取成功 */
+  'gift.claim.ok': {
+    transfer: GiftTransferDTO;
+    rev: number;
+    updatedAt: number;
+  };
+  /** 我的赠送记录列表（暂存中 + 近期已领/已退回） */
+  'gift.list.ok': {
+    pending: GiftTransferDTO[];
+    history: GiftTransferDTO[];
+  };
+  /** 礼物实时事件推送：我送出的卡被领取 / 1 小时超时自动退回（无 reqId） */
+  'gift.event': GiftEventPayload;
   /** 社交主页数据返回 */
   'social.list.ok': SocialListPayload;
   /** 推荐好友列表返回 */

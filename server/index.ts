@@ -1,53 +1,54 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage } from 'node:http';
+import { resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
-import { AccountService } from './account/accountService.js';
-import { AccountStore } from './account/accountStore.js';
-import { config, redactMongoUri } from './config.js';
+import { config, redactMongoUri, reloadServerConfig } from './config.js';
 import { MongoDatabase } from './db/mongo.js';
-import { handleLogin, handleLogout, handleRegister, handleResume } from './handlers/auth.js';
-import {
-  handleCardFavorite,
-  handleChestOpen,
-  handleGiftClaim,
-  handleMarketClaim,
-  handleMarketRestock,
-  handlePackOpen,
-  handlePackPrepare,
-  handlePackSelect,
-  handlePlayerSync,
-  handlePvpSave,
-  handleSettingsGuide,
-  handleSettingsSound,
-  handleTrophyBump,
-  handleTrophyUnlock,
-} from './handlers/player.js';
-import {
-  handlePvpDefenseSave,
-  handlePvpMatch,
-  handlePvpOpponent,
-  handlePvpReport,
-  handlePvpState,
-} from './handlers/pvp.js';
-import { handlePing } from './handlers/session.js';
-import {
-  handleSocialFriendRemove,
-  handleSocialList,
-  handleSocialRecommend,
-  handleSocialRequestRespond,
-  handleSocialRequestSend,
-  handleSocialSearch,
-  handleSocialShowcase,
-  notifyFriendsPresence,
-} from './handlers/social.js';
+import { createHotModule, type HotModuleDeps, type HotModuleInstance } from './hotEntry.js';
 import { createLogger } from './logger.js';
 import { PlayerStore } from './player/playerStore.js';
-import { parseClientEnvelope } from './protocol.js';
-import { PvpStore } from './pvp/pvpStore.js';
 import { Router, type ServerContext } from './router.js';
 import { CloseCode, SessionManager } from './session.js';
-import { SocialStore } from './social/socialStore.js';
 
 const log = createLogger('server');
+const HOT_BUNDLE_DIR = resolve(import.meta.dirname, '..', 'dist-server', 'hot');
+
+function isLoopbackRequest(req: IncomingMessage): boolean {
+  // 拒绝经过反向代理转发的请求，仅允许本机直连
+  if (req.headers['x-forwarded-for']) return false;
+  const addr = req.socket.remoteAddress ?? '';
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+function readJsonBody(req: IncomingMessage, maxBytes = 16_384): Promise<Record<string, unknown>> {
+  return new Promise((resolveBody, rejectBody) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    req.on('data', (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        rejectBody(new Error('request body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (!chunks.length) {
+        resolveBody({});
+        return;
+      }
+      try {
+        const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        resolveBody(parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {});
+      } catch (err) {
+        rejectBody(err);
+      }
+    });
+    req.on('error', rejectBody);
+  });
+}
 
 async function main(): Promise<void> {
   if (config.configPath) {
@@ -56,67 +57,128 @@ async function main(): Promise<void> {
   const mongo = new MongoDatabase(config.mongoUri, config.mongoDbName, config.uidStart);
   await mongo.connect();
 
-  const accountStore = new AccountStore(mongo);
+  const sessions = new SessionManager();
   const playerStore = new PlayerStore(mongo);
-  const socialStore = new SocialStore(mongo, playerStore);
-  const pvpStore = new PvpStore(mongo, playerStore);
+
+  let hot: HotModuleInstance = createHotModule({
+    mongo,
+    sessions,
+    players: playerStore,
+    config,
+  });
+  let hotVersion = 'boot';
+  let hotReloadedAt: number | null = null;
+  let hotReloadInFlight = false;
 
   const ctx: ServerContext = {
     config,
-    sessions: new SessionManager(),
-    accounts: new AccountService(accountStore),
+    sessions,
+    accounts: hot.accounts,
     players: playerStore,
-    social: socialStore,
-    pvp: pvpStore,
+    social: hot.social,
+    pvp: hot.pvp,
+    gifts: hot.gifts,
   };
 
-  const router = new Router(ctx, {
-    'session.ping': { requireAuth: false, handler: handlePing },
-    'auth.register': { requireAuth: false, handler: handleRegister },
-    'auth.login': { requireAuth: false, handler: handleLogin },
-    'auth.resume': { requireAuth: false, handler: handleResume },
-    'auth.logout': { requireAuth: true, handler: handleLogout },
-    'player.sync': { requireAuth: true, handler: handlePlayerSync },
-    'pack.prepare': { requireAuth: true, checkRev: true, handler: handlePackPrepare },
-    'pack.open': { requireAuth: true, checkRev: true, handler: handlePackOpen },
-    'pack.select': { requireAuth: true, checkRev: true, handler: handlePackSelect },
-    'chest.open': { requireAuth: true, checkRev: true, handler: handleChestOpen },
-    'card.favorite': { requireAuth: true, checkRev: true, handler: handleCardFavorite },
-    'gift.claim': { requireAuth: true, checkRev: true, handler: handleGiftClaim },
-    'market.restock': { requireAuth: true, checkRev: true, handler: handleMarketRestock },
-    'market.claim': { requireAuth: true, checkRev: true, handler: handleMarketClaim },
-    'trophy.unlock': { requireAuth: true, checkRev: true, handler: handleTrophyUnlock },
-    'trophy.bump': { requireAuth: true, checkRev: true, handler: handleTrophyBump },
-    'settings.guide': { requireAuth: true, checkRev: true, handler: handleSettingsGuide },
-    'settings.sound': { requireAuth: true, checkRev: true, handler: handleSettingsSound },
-    'pvp.save': { requireAuth: true, checkRev: true, handler: handlePvpSave },
-    'social.list': { requireAuth: true, handler: handleSocialList },
-    'social.recommend': { requireAuth: true, handler: handleSocialRecommend },
-    'social.search': { requireAuth: true, handler: handleSocialSearch },
-    'social.request.send': { requireAuth: true, handler: handleSocialRequestSend },
-    'social.request.respond': { requireAuth: true, handler: handleSocialRequestRespond },
-    'social.friend.remove': { requireAuth: true, handler: handleSocialFriendRemove },
-    'social.showcase': { requireAuth: true, handler: handleSocialShowcase },
-    'pvp.state': { requireAuth: true, handler: handlePvpState },
-    'pvp.defense.save': { requireAuth: true, handler: handlePvpDefenseSave },
-    'pvp.match': { requireAuth: true, handler: handlePvpMatch },
-    'pvp.opponent': { requireAuth: true, handler: handlePvpOpponent },
-    'pvp.report': { requireAuth: true, handler: handlePvpReport },
-  });
+  const router = new Router(ctx, hot.routes);
 
-  // HTTP 服务：提供健康检查，并承载 WebSocket 升级
+  /**
+   * 进程内热更新：
+   * 动态加载新构建的单文件业务模块，原子替换路由表、处理器、无状态业务仓库、协议解析与运行期配置；
+   * 保持 HTTP / WebSocket 监听、MongoDB 连接池、在线会话与玩家内存存档完全不断开、不丢失。
+   */
+  const reloadHotModule = async (
+    bundlePathInput?: string,
+    versionInput?: string,
+  ): Promise<{ version: string; reloadedAt: number; maxOnlinePlayers: number; giftExpireMs: number }> => {
+    if (hotReloadInFlight) {
+      throw new Error('hot reload is already in progress');
+    }
+    hotReloadInFlight = true;
+    try {
+      let targetPath = bundlePathInput;
+      let targetVersion = versionInput;
+      if (!targetPath) {
+        const latestFile = resolve(HOT_BUNDLE_DIR, 'latest.json');
+        if (!existsSync(latestFile)) {
+          throw new Error(`hot bundle metadata not found: ${latestFile}`);
+        }
+        const meta = JSON.parse(readFileSync(latestFile, 'utf8')) as {
+          bundlePath?: string;
+          version?: string;
+        };
+        targetPath = meta.bundlePath;
+        targetVersion = targetVersion || meta.version;
+      }
+      if (!targetPath || typeof targetPath !== 'string') {
+        throw new Error('missing hot bundle path');
+      }
+      const absBundle = resolve(targetPath);
+      if (!absBundle.startsWith(`${HOT_BUNDLE_DIR}${sep}`) || !absBundle.endsWith('.mjs')) {
+        throw new Error(`refusing to load hot bundle outside ${HOT_BUNDLE_DIR}: ${absBundle}`);
+      }
+      if (!existsSync(absBundle)) {
+        throw new Error(`hot bundle file does not exist: ${absBundle}`);
+      }
+
+      const freshConfig = reloadServerConfig();
+      const modUrl = `${pathToFileURL(absBundle).href}?t=${Date.now()}`;
+      const imported = (await import(modUrl)) as {
+        createHotModule?: (deps: HotModuleDeps) => HotModuleInstance;
+      };
+      if (typeof imported.createHotModule !== 'function') {
+        throw new Error('hot bundle does not export createHotModule()');
+      }
+
+      const nextHot = imported.createHotModule({
+        mongo,
+        sessions,
+        players: playerStore,
+        config: freshConfig,
+        recentBroadcasts: ctx.social.getRecentBroadcasts(),
+      });
+
+      // 全部构建无异常后，同步原子切换引用
+      hot = nextHot;
+      ctx.config = freshConfig;
+      ctx.accounts = nextHot.accounts;
+      ctx.social = nextHot.social;
+      ctx.pvp = nextHot.pvp;
+      ctx.gifts = nextHot.gifts;
+      router.replaceRoutes(nextHot.routes);
+
+      hotVersion = targetVersion || `hot-${Date.now()}`;
+      hotReloadedAt = Date.now();
+      log.info(
+        `hot-reload applied: version=${hotVersion}, bundle=${absBundle}, online=${ctx.sessions.authenticatedCount}/${ctx.config.maxOnlinePlayers}, giftExpireMs=${ctx.config.giftExpireMs}`,
+      );
+      return {
+        version: hotVersion,
+        reloadedAt: hotReloadedAt,
+        maxOnlinePlayers: ctx.config.maxOnlinePlayers,
+        giftExpireMs: ctx.config.giftExpireMs,
+      };
+    } finally {
+      hotReloadInFlight = false;
+    }
+  };
+
+  // HTTP 服务：提供健康检查、本机管理热更新端点，并承载 WebSocket 升级
   const http = createServer((req, res) => {
-    if (req.url === '/health') {
-      void accountStore
+    if (req.url === '/health' && req.method === 'GET') {
+      void hot.accountStore
         .count()
         .then((accounts) => {
           res.writeHead(200, { 'content-type': 'application/json' });
           res.end(
             JSON.stringify({
               ok: true,
+              pid: process.pid,
+              hotVersion,
+              hotReloadedAt,
               sessions: ctx.sessions.size,
               players: ctx.players.onlineCount,
-              maxOnlinePlayers: config.maxOnlinePlayers,
+              maxOnlinePlayers: ctx.config.maxOnlinePlayers,
               accounts,
             }),
           );
@@ -127,6 +189,43 @@ async function main(): Promise<void> {
         });
       return;
     }
+
+    if (req.url === '/__admin/hot-reload' && req.method === 'POST') {
+      if (!isLoopbackRequest(req)) {
+        res.writeHead(403, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'forbidden: loopback only' }));
+        return;
+      }
+      const expectedToken = process.env.HOT_RELOAD_TOKEN?.trim();
+      if (expectedToken && req.headers['x-hot-reload-token'] !== expectedToken) {
+        res.writeHead(401, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'invalid hot-reload token' }));
+        return;
+      }
+      void readJsonBody(req)
+        .then(async (body) => {
+          const bundlePath = typeof body.bundlePath === 'string' ? body.bundlePath : undefined;
+          const version = typeof body.version === 'string' ? body.version : undefined;
+          const result = await reloadHotModule(bundlePath, version);
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              ok: true,
+              ...result,
+              sessions: ctx.sessions.size,
+              players: ctx.players.onlineCount,
+            }),
+          );
+        })
+        .catch((err: unknown) => {
+          const message = err instanceof Error ? err.message : String(err);
+          log.error(`hot-reload failed: ${message}`);
+          res.writeHead(500, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: message }));
+        });
+      return;
+    }
+
     res.writeHead(404).end();
   });
 
@@ -148,7 +247,7 @@ async function main(): Promise<void> {
     // 未登录超时断开
     const authTimer = setTimeout(() => {
       if (!session.player) session.close(CloseCode.AUTH_TIMEOUT, 'auth timeout');
-    }, config.unauthenticatedTimeoutMs);
+    }, ctx.config.unauthenticatedTimeoutMs);
 
     // 串行处理同一会话的消息，保证请求与断线存档按到达顺序执行
     let queue: Promise<void> = Promise.resolve();
@@ -167,7 +266,7 @@ async function main(): Promise<void> {
         session.sendError('BAD_MESSAGE', 'binary frames are not supported');
         return;
       }
-      const msg = parseClientEnvelope(data.toString());
+      const msg = hot.parseClientEnvelope(data.toString());
       if (!msg) {
         session.sendError('BAD_MESSAGE', 'malformed message');
         return;
@@ -182,7 +281,7 @@ async function main(): Promise<void> {
         sessionQueues.delete(session.id);
         if (detached && !shuttingDown) {
           await ctx.players.saveOnOffline(detached).catch(() => undefined);
-          void notifyFriendsPresence(ctx, detached.uid, false);
+          void hot.notifyFriendsPresence(ctx, detached.uid, false);
         }
       });
     });
@@ -192,6 +291,15 @@ async function main(): Promise<void> {
     });
 
     session.send('session.welcome', { sessionId: session.id, serverTime: Date.now() });
+  });
+
+  // 支持通过 SIGUSR1 触发无重启热更新（读取 dist-server/hot/latest.json）
+  process.on('SIGUSR1', () => {
+    if (shuttingDown) return;
+    log.info('SIGUSR1 received, triggering in-process hot-reload...');
+    void reloadHotModule().catch((err: unknown) => {
+      log.error('SIGUSR1 hot-reload failed', err);
+    });
   });
 
   // 协议层心跳：清理半开连接
@@ -222,6 +330,17 @@ async function main(): Promise<void> {
       });
   }, config.autoSaveIntervalMs);
 
+  // 定时扫描超时未领的暂存礼物并自动退回原持有者（启动后立即补偿扫描一次）
+  void ctx.gifts.sweepExpiredTransfers().catch((err: unknown) => {
+    log.warn(`initial gift expiry sweep failed: ${err instanceof Error ? err.message : String(err)}`);
+  });
+  const giftSweepTimer = setInterval(() => {
+    if (shuttingDown) return;
+    void ctx.gifts.sweepExpiredTransfers().catch((err: unknown) => {
+      log.warn(`gift expiry sweep failed: ${err instanceof Error ? err.message : String(err)}`);
+    });
+  }, config.giftSweepIntervalMs);
+
   http.listen(config.port, config.host, () => {
     log.info(
       `listening on ws://${config.host}:${config.port}${config.wsPath} (mongo: ${redactMongoUri(config.mongoUri)}/${config.mongoDbName}, maxOnline: ${config.maxOnlinePlayers}, autosave: ${config.autoSaveIntervalMs}ms)`,
@@ -234,6 +353,7 @@ async function main(): Promise<void> {
     log.info(`${signal} received, flushing all player saves before exit...`);
     clearInterval(heartbeat);
     clearInterval(autoSaveTimer);
+    clearInterval(giftSweepTimer);
 
     // 兜底硬超时，避免 MongoDB 异常阻塞导致进程无法退出
     const forceExitTimer = setTimeout(() => {

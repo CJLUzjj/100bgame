@@ -12,7 +12,8 @@
     "server:start": "tsx server/index.ts",
     "server:typecheck": "tsc -p server/tsconfig.json --noEmit",
     "server:build": "tsc -p server/tsconfig.json",
-    "server:smoke": "tsx server/scripts/smokeTest.ts"
+    "server:smoke": "tsx server/scripts/smokeTest.ts",
+    "hot:reload": "node scripts/hot-reload.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",

@@ -19,5 +19,7 @@
   "unauthenticatedTimeoutMs": 300000,
   "authMaxFailures": 5,
   "authFailureWindowMs": 60000,
+  "giftExpireMs": 3600000,
+  "giftSweepIntervalMs": 30000,
   "logLevel": "info"
 }

@@ -1,5 +1,6 @@
 import type { AccountService } from './account/accountService.js';
 import type { ServerConfig } from './config.js';
+import type { GiftStore } from './gift/giftStore.js';
 import { createLogger } from './logger.js';
 import type { PlayerStore } from './player/playerStore.js';
 import type { ClientEnvelope, ClientMessageType, ClientPayloadMap } from './protocol.js';
@@ -17,6 +18,7 @@ export interface ServerContext {
   players: PlayerStore;
   social: SocialStore;
   pvp: PvpStore;
+  gifts: GiftStore;
 }
 
 export type Handler<K extends ClientMessageType> = (
@@ -42,8 +44,13 @@ export type RouteTable = { [K in ClientMessageType]: Route<K> };
 export class Router {
   constructor(
     private readonly ctx: ServerContext,
-    private readonly routes: RouteTable,
+    private routes: RouteTable,
   ) {}
+
+  /** 进程内热更新：原子替换全部消息路由表，不影响已建立的 WebSocket 会话 */
+  replaceRoutes(nextRoutes: RouteTable): void {
+    this.routes = nextRoutes;
+  }
 
   async dispatch(session: Session, msg: ClientEnvelope): Promise<void> {
     const route = (this.routes as Partial<Record<string, Route<ClientMessageType>>>)[msg.type];

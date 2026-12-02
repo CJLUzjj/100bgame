@@ -1,6 +1,5 @@
 import type {
   DramaDTO,
-  GiftDayDTO,
   IncrementalRpcType,
   LevelDTO,
   MarketDTO,
@@ -114,10 +113,6 @@ function isValidMarket(v: unknown): v is MarketDTO {
     typeof v.baseAt === 'number' &&
     Number.isFinite(v.baseAt)
   );
-}
-
-function isValidGiftDay(v: unknown): v is GiftDayDTO {
-  return isPlainObject(v) && typeof v.day === 'string' && v.day.length <= 16 && isNonNegInt(v.count);
 }
 
 export function isValidSaveObject(value: unknown): value is Record<string, unknown> {
@@ -466,41 +461,7 @@ export const handleCardFavorite: Handler<'card.favorite'> = (_ctx, session, payl
   ack(session, player, 'card.favorite', reqId);
 };
 
-/** 6. 领取他人分享的礼物卡 */
-export const handleGiftClaim: Handler<'gift.claim'> = (_ctx, session, payload, reqId) => {
-  const player = requirePlayer(session, reqId);
-  if (!player) return;
-  if (
-    !isString(payload.key, 64) ||
-    !isSafeKey(payload.key) ||
-    (payload.wishId !== undefined && !isNonNegInt(payload.wishId)) ||
-    !isValidGiftDay(payload.giftDay) ||
-    !isValidLevel(payload.level) ||
-    !isNonNegInt(payload.chests) ||
-    !isNonNegInt(payload.trophyGifts)
-  ) {
-    session.sendError('INVALID_INPUT', 'invalid gift.claim payload', reqId);
-    return;
-  }
-  player.mutateSave((save) => {
-    const keys = ensureArray<string>(save, 'keys');
-    if (!keys.includes(payload.key)) keys.push(payload.key);
-    const gifted = ensureArray<string>(save, 'gifted');
-    if (!gifted.includes(payload.key)) gifted.push(payload.key);
-    if (payload.wishId !== undefined && payload.wishId > 0) {
-      const cardWishes = ensureMap<number>(save, 'cardWishes');
-      cardWishes[payload.key] = payload.wishId;
-    }
-    save.giftDay = payload.giftDay;
-    save.level = payload.level;
-    save.chests = payload.chests;
-    const trophy = ensureTrophy(save);
-    trophy.n.gifts = payload.trophyGifts;
-  });
-  ack(session, player, 'gift.claim', reqId);
-};
-
-/** 7. 市场货架定时刷新 */
+/** 6. 市场货架定时刷新 */
 export const handleMarketRestock: Handler<'market.restock'> = (_ctx, session, payload, reqId) => {
   const player = requirePlayer(session, reqId);
   if (!player) return;

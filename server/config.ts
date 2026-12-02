@@ -29,6 +29,8 @@ interface ServerConfigFile {
   unauthenticatedTimeoutMs?: number;
   authMaxFailures?: number;
   authFailureWindowMs?: number;
+  giftExpireMs?: number;
+  giftSweepIntervalMs?: number;
   logLevel?: LogLevel;
 }
 
@@ -115,52 +117,60 @@ function readLogLevel(fileValue: unknown): LogLevel {
   return 'info';
 }
 
-const { path: configPath, data: file } = loadConfigFile();
-const mongo = buildMongoUri(file.mongo);
-
 /**
- * 服务器运行配置
+ * 读取并构建服务器运行配置
  * 优先级：环境变量 > 配置文件（默认 server/config.json，可通过 SERVER_CONFIG 指定路径）> 内置默认值
  */
-export const config = {
-  /** 实际加载的配置文件路径（未找到时为 null） */
-  configPath,
-  /** HTTP / WebSocket 监听地址 */
-  host: nonEmptyString('HOST', file.host, '0.0.0.0'),
-  /** 监听端口 */
-  port: positiveInt('PORT', file.port, 8787),
-  /** WebSocket 升级路径 */
-  wsPath: nonEmptyString('WS_PATH', file.wsPath, '/ws'),
-  /** MongoDB 主机 IP / 域名 */
-  mongoHost: mongo.host,
-  /** MongoDB 端口 */
-  mongoPort: mongo.port,
-  /** MongoDB 连接字符串（由 mongo.host/port 等拼接，或直接取 MONGO_URI / mongo.uri） */
-  mongoUri: mongo.uri,
-  /** MongoDB 数据库名称 */
-  mongoDbName: nonEmptyString('MONGO_DB_NAME', file.mongo?.dbName, 'card_game'),
-  /** 玩家自增 UID 起始值（首次初始化计数器时生效） */
-  uidStart: positiveInt('UID_START', file.uidStart, 10001),
-  /** 服务器允许同时在线的最大登录玩家数（超过后拒绝新登录/注册） */
-  maxOnlinePlayers: positiveInt('MAX_ONLINE_PLAYERS', file.maxOnlinePlayers, 500),
-  /** 数据持久化目录（保留用于兼容本地数据目录配置） */
-  dataDir: resolve(nonEmptyString('DATA_DIR', file.dataDir, resolve(import.meta.dirname, 'data'))),
-  /** 单条消息最大字节数（默认 2MB，支持携带完整卡牌存档同步） */
-  maxPayloadBytes: positiveInt('WS_MAX_PAYLOAD', file.maxPayloadBytes, 2 * 1024 * 1024),
-  /** 协议层心跳间隔（毫秒），超过一个周期无 pong 即断开 */
-  heartbeatIntervalMs: positiveInt('WS_HEARTBEAT_MS', file.heartbeatIntervalMs, 30_000),
-  /** 在线玩家定时脏数据落盘间隔（毫秒），用于抵御 SIGKILL / 进程崩溃导致的进度丢失 */
-  autoSaveIntervalMs: positiveInt('AUTO_SAVE_INTERVAL_MS', file.autoSaveIntervalMs, 15_000),
-  /** 关服/信号退出时等待全部存档落盘的最长超时时间（毫秒） */
-  shutdownTimeoutMs: positiveInt('SHUTDOWN_TIMEOUT_MS', file.shutdownTimeoutMs, 10_000),
-  /** 未登录会话最长存活时间（毫秒），超时自动断开 */
-  unauthenticatedTimeoutMs: positiveInt('AUTH_TIMEOUT_MS', file.unauthenticatedTimeoutMs, 5 * 60_000),
-  /** 单个会话在窗口期内允许的最大登录/注册失败次数 */
-  authMaxFailures: positiveInt('AUTH_MAX_FAILURES', file.authMaxFailures, 5),
-  /** 登录失败计数窗口（毫秒） */
-  authFailureWindowMs: positiveInt('AUTH_FAILURE_WINDOW_MS', file.authFailureWindowMs, 60_000),
-  /** 日志输出级别 */
-  logLevel: readLogLevel(file.logLevel),
-} as const;
+export function reloadServerConfig() {
+  const { path: configPath, data: file } = loadConfigFile();
+  const mongo = buildMongoUri(file.mongo);
 
-export type ServerConfig = typeof config;
+  return {
+    /** 实际加载的配置文件路径（未找到时为 null） */
+    configPath,
+    /** HTTP / WebSocket 监听地址 */
+    host: nonEmptyString('HOST', file.host, '0.0.0.0'),
+    /** 监听端口 */
+    port: positiveInt('PORT', file.port, 8787),
+    /** WebSocket 升级路径 */
+    wsPath: nonEmptyString('WS_PATH', file.wsPath, '/ws'),
+    /** MongoDB 主机 IP / 域名 */
+    mongoHost: mongo.host,
+    /** MongoDB 端口 */
+    mongoPort: mongo.port,
+    /** MongoDB 连接字符串（由 mongo.host/port 等拼接，或直接取 MONGO_URI / mongo.uri） */
+    mongoUri: mongo.uri,
+    /** MongoDB 数据库名称 */
+    mongoDbName: nonEmptyString('MONGO_DB_NAME', file.mongo?.dbName, 'card_game'),
+    /** 玩家自增 UID 起始值（首次初始化计数器时生效） */
+    uidStart: positiveInt('UID_START', file.uidStart, 10001),
+    /** 服务器允许同时在线的最大登录玩家数（超过后拒绝新登录/注册） */
+    maxOnlinePlayers: positiveInt('MAX_ONLINE_PLAYERS', file.maxOnlinePlayers, 500),
+    /** 数据持久化目录（保留用于兼容本地数据目录配置） */
+    dataDir: resolve(nonEmptyString('DATA_DIR', file.dataDir, resolve(import.meta.dirname, 'data'))),
+    /** 单条消息最大字节数（默认 2MB，支持携带完整卡牌存档同步） */
+    maxPayloadBytes: positiveInt('WS_MAX_PAYLOAD', file.maxPayloadBytes, 2 * 1024 * 1024),
+    /** 协议层心跳间隔（毫秒），超过一个周期无 pong 即断开 */
+    heartbeatIntervalMs: positiveInt('WS_HEARTBEAT_MS', file.heartbeatIntervalMs, 30_000),
+    /** 在线玩家定时脏数据落盘间隔（毫秒），用于抵御 SIGKILL / 进程崩溃导致的进度丢失 */
+    autoSaveIntervalMs: positiveInt('AUTO_SAVE_INTERVAL_MS', file.autoSaveIntervalMs, 15_000),
+    /** 关服/信号退出时等待全部存档落盘的最长超时时间（毫秒） */
+    shutdownTimeoutMs: positiveInt('SHUTDOWN_TIMEOUT_MS', file.shutdownTimeoutMs, 10_000),
+    /** 未登录会话最长存活时间（毫秒），超时自动断开 */
+    unauthenticatedTimeoutMs: positiveInt('AUTH_TIMEOUT_MS', file.unauthenticatedTimeoutMs, 5 * 60_000),
+    /** 单个会话在窗口期内允许的最大登录/注册失败次数 */
+    authMaxFailures: positiveInt('AUTH_MAX_FAILURES', file.authMaxFailures, 5),
+    /** 登录失败计数窗口（毫秒） */
+    authFailureWindowMs: positiveInt('AUTH_FAILURE_WINDOW_MS', file.authFailureWindowMs, 60_000),
+    /** 礼物赠送暂存有效期（毫秒，默认 1 小时，超时自动退回原持有者） */
+    giftExpireMs: positiveInt('GIFT_EXPIRE_MS', file.giftExpireMs, 60 * 60_000),
+    /** 过期未领礼物自动退回扫描间隔（毫秒） */
+    giftSweepIntervalMs: positiveInt('GIFT_SWEEP_INTERVAL_MS', file.giftSweepIntervalMs, 30_000),
+    /** 日志输出级别 */
+    logLevel: readLogLevel(file.logLevel),
+  } as const;
+}
+
+export const config = reloadServerConfig();
+
+export type ServerConfig = ReturnType<typeof reloadServerConfig>;

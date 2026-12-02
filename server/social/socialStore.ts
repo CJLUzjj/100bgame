@@ -91,7 +91,12 @@ export class SocialStore {
   constructor(
     private readonly mongo: MongoDatabase,
     private readonly players: PlayerStore,
-  ) {}
+    initialBroadcasts?: WorldBroadcastPayload[],
+  ) {
+    if (initialBroadcasts?.length) {
+      this.broadcasts.push(...initialBroadcasts.slice(0, MAX_RECENT_BROADCASTS));
+    }
+  }
 
   addBroadcast(item: WorldBroadcastPayload): void {
     this.broadcasts.unshift(item);
