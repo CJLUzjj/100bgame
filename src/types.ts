@@ -1,3 +1,5 @@
+import type { TowerSaveState } from './core/tower';
+
 export type RarityKey = 'N' | 'R' | 'SR' | 'SSR' | 'UR';
 
 export type RarityTier = 0 | 1 | 2 | 3 | 4;
@@ -307,6 +309,7 @@ export interface SaveData {
   pitySR: PityCounter;
   urPity: number;
   pvp: PvpSaveState;
+  tower?: TowerSaveState;
 }
 
 export interface TrophyComputedStats {
@@ -384,5 +387,5 @@ export interface I18nPack {
   post?: (text: string) => string;
 }
 
-export type ScreenId = 'home' | 'result' | 'binder' | 'market' | 'trophy' | 'social' | 'arena';
+export type ScreenId = 'home' | 'result' | 'binder' | 'market' | 'trophy' | 'social' | 'arena' | 'tower';
 export type ScreenName = ScreenId;

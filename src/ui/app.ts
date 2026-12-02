@@ -164,6 +164,7 @@ import { portrait } from '../render/portrait';
 import type { BootProgressEvent, GameRuntimeBridge, GiftTransport } from './gameBridge';
 import { icon, mountStaticIcons } from './icons';
 import { createPvpController } from './pvp';
+import { createTowerController } from './tower';
 import { badge, exceededPercent, radarMarkup } from './radar';
 import { createSocialController } from './social';
 
@@ -231,6 +232,7 @@ export async function bootApp(
     trophy: byId('trophyView'),
     social: byId('socialView'),
     arena: byId('arenaView'),
+    tower: byId('towerView'),
   };
   const stage = byId('stage');
   const pouch = byId<HTMLButtonElement>('pouch');
@@ -247,6 +249,7 @@ export async function bootApp(
     | 'social'
     | 'broadcast'
     | 'arena'
+    | 'tower'
     | 'batch-ceremony'
     | 'batch-detail';
 
@@ -547,15 +550,16 @@ export async function bootApp(
   const dockMoreButton = byId<HTMLButtonElement>('dockMoreButton');
   const dockMoreDot = byId('dockMoreDot');
   const socialBadge = byId('socialBadge');
-  const tabIds: Record<'home' | 'binder' | 'trophy' | 'market' | 'social' | 'arena', string> = {
+  const tabIds: Record<'home' | 'binder' | 'trophy' | 'market' | 'social' | 'arena' | 'tower', string> = {
     home: 'homeButton',
     binder: 'binderButton',
     trophy: 'trophyButton',
     market: 'marketButton',
     social: 'socialButton',
     arena: 'arenaButton',
+    tower: 'towerButton',
   };
-  const drawerTabs = new Set<ScreenName>(['trophy', 'social', 'arena']);
+  const drawerTabs = new Set<ScreenName>(['trophy', 'social', 'arena', 'tower']);
   const tabScroll: Record<string, number> = {
     home: 0,
     binder: 0,
@@ -563,6 +567,7 @@ export async function bootApp(
     market: 0,
     social: 0,
     arena: 0,
+    tower: 0,
   };
   let dockOpen = false;
 
@@ -808,7 +813,7 @@ export async function bootApp(
   ): void {
     viewed = p;
     resultSource = source;
-    const readOnly = source === 'social' || source === 'broadcast' || source === 'arena';
+    const readOnly = source === 'social' || source === 'broadcast' || source === 'arena' || source === 'tower';
     lastPastOwnerOverride = readOnly ? pastOwnerOverride : undefined;
     {
       const owner = readOnly ? pastOwnerOverride : save.pastLives?.[personKey(p)];
@@ -851,7 +856,9 @@ export async function bootApp(
           ? '返回展柜'
           : source === 'arena'
             ? '返回编队'
-            : source === 'batch-detail'
+            : source === 'tower'
+              ? '返回爬塔'
+              : source === 'batch-detail'
               ? '返回结果'
               : source === 'gift' || source === 'broadcast'
                 ? '返回'
@@ -2187,6 +2194,26 @@ export async function bootApp(
     nameOf,
   });
 
+  const tower = createTowerController({
+    container: byId('towerView'),
+    onPreviewCard(person) {
+      renderPerson(person, 'tower', false);
+    },
+    sfx,
+    nameOf,
+  });
+
+  function showTower(): void {
+    if (opening || chestBusy) return;
+    if (screen === 'tower') {
+      setDockOpen(false);
+      return;
+    }
+    sfx('nav');
+    show('tower');
+    tower.open();
+  }
+
   function showArena(): void {
     if (opening || chestBusy) return;
     if (screen === 'arena') {
@@ -2242,6 +2269,9 @@ export async function bootApp(
     } else if (resultSource === 'arena') {
       show('arena');
       pvp.reopen();
+    } else if (resultSource === 'tower') {
+      show('tower');
+      tower.reopen();
     } else if (resultSource === 'broadcast') {
       const target = broadcastReturnScreen;
       if (target === 'binder') showBinder();
@@ -2282,6 +2312,7 @@ export async function bootApp(
     showBinder();
   });
   byId('arenaButton').addEventListener('click', showArena);
+  byId('towerButton').addEventListener('click', showTower);
   byId('socialButton').addEventListener('click', showSocial);
   byId('allTab').addEventListener('click', () => {
     sfx('tick');
@@ -5498,6 +5529,7 @@ export async function bootApp(
     if (screen === 'binder') renderBinder();
     if (screen === 'social') social.renderIfVisible();
     if (screen === 'arena') pvp.renderIfVisible();
+    if (screen === 'tower') tower.renderIfVisible();
     if (screen === 'result' && viewed) {
       renderPerson(viewed, resultSource, false, lastPastOwnerOverride);
     }
@@ -5575,7 +5607,10 @@ export async function bootApp(
     setOnlineSyncHandler,
     setOnlineMutationHandler,
     attachSocialTransport: (t) => social.attachTransport(t),
-    attachPvpTransport: (t) => pvp.attachTransport(t),
+    attachPvpTransport: (t) => {
+      pvp.attachTransport(t);
+      tower.attachTransport(t);
+    },
     attachGiftTransport,
     onAuthStateChanged: () => {
       social.onAuthStateChanged();

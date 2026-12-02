@@ -370,6 +370,7 @@ export function bootAuth(loader: GameLoaderController): void {
         matchPvpOpponents: (excludeUids) => client.matchPvpOpponents(excludeUids),
         getPvpOpponent: (uid) => client.getPvpOpponent(uid),
         reportPvpBattle: (payload) => client.reportPvpBattle(payload),
+        getTowerLeaderboard: () => client.getTowerLeaderboard(),
       });
       readyBridge.attachGiftTransport({
         isOnline: () => readyBridge.getPlayMode() === 'online' && client.state === 'open' && !!client.player,

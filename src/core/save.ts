@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import type { IncrementalMutation } from '../../server/protocol.ts';
+import { freshTowerState, type TowerSaveState } from './tower';
 import type {
   Identity,
   MarketState,
@@ -143,6 +144,7 @@ export function freshSave(): SaveData {
     level: { lv: 1, charge: 0, tints: [] },
     parked: {},
     pvp: freshPvpState(),
+    tower: freshTowerState(),
   };
 }
 
@@ -381,6 +383,20 @@ export function parseSaveData(input: unknown): SaveData {
       defenseLineup: rp ? parseLineup(rp.defenseLineup, true) : [],
       history: pvpHistory,
     };
+    const rtw = raw.tower && typeof raw.tower === 'object' ? (raw.tower as Record<string, unknown>) : null;
+    const tower: TowerSaveState = rtw
+      ? {
+          bestFloor: typeof rtw.bestFloor === 'number' && Number.isSafeInteger(rtw.bestFloor) && rtw.bestFloor >= 0 ? rtw.bestFloor : 0,
+          totalRuns: typeof rtw.totalRuns === 'number' && Number.isSafeInteger(rtw.totalRuns) && rtw.totalRuns >= 0 ? rtw.totalRuns : 0,
+          totalWins: typeof rtw.totalWins === 'number' && Number.isSafeInteger(rtw.totalWins) && rtw.totalWins >= 0 ? rtw.totalWins : 0,
+          bossesDefeated:
+            typeof rtw.bossesDefeated === 'number' && Number.isSafeInteger(rtw.bossesDefeated) && rtw.bossesDefeated >= 0
+              ? rtw.bossesDefeated
+              : 0,
+          activeRun: rtw.activeRun && typeof rtw.activeRun === 'object' ? (rtw.activeRun as TowerSaveState['activeRun']) : null,
+        }
+      : freshTowerState();
+
     return {
       keys,
       favorites,
@@ -408,6 +424,7 @@ export function parseSaveData(input: unknown): SaveData {
       pitySR: readPity(raw.pitySR, 0.5, keys),
       urPity,
       pvp,
+      tower,
     };
   } catch {
     return fresh;

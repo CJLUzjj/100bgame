@@ -234,6 +234,21 @@ export interface PvpReportResultPayload {
   profile: PvpProfileDTO;
 }
 
+export interface TowerLeaderboardEntryDTO {
+  rank: number;
+  uid: number;
+  name: string;
+  lv: number;
+  bestFloor: number;
+  totalWins: number;
+  bossesDefeated: number;
+}
+
+export interface TowerLeaderboardPayload {
+  entries: TowerLeaderboardEntryDTO[];
+  myRank: TowerLeaderboardEntryDTO | null;
+}
+
 /* ===================== 卡片赠送暂存（1 小时超时退回）数据结构 ===================== */
 
 export type GiftTransferStatus = 'pending' | 'claimed' | 'returned';
@@ -458,6 +473,8 @@ export interface ClientPayloadMap {
     tacticId?: string;
     weekRuleId?: string;
   };
+  /** 拉取时空之塔排行榜 Top 20 */
+  'tower.leaderboard': Record<string, never>;
 }
 
 export type ClientMessageType = keyof ClientPayloadMap;
@@ -609,6 +626,8 @@ export interface ServerPayloadMap {
   };
   /** 战斗结果上报成功 */
   'pvp.report.ok': PvpReportResultPayload;
+  /** 时空之塔排行榜返回 */
+  'tower.leaderboard.ok': TowerLeaderboardPayload;
   /** 统一错误响应 */
   error: {
     code: ErrorCode;

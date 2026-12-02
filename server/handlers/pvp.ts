@@ -135,3 +135,9 @@ export const handlePvpReport: Handler<'pvp.report'> = async (ctx, session, paylo
 
   session.send('pvp.report.ok', res, reqId);
 };
+
+export const handleTowerLeaderboard: Handler<'tower.leaderboard'> = async (ctx, session, _payload, reqId) => {
+  const player = session.player!;
+  const res = await ctx.pvp.getTowerLeaderboard(player, 20);
+  session.send('tower.leaderboard.ok', res, reqId);
+};

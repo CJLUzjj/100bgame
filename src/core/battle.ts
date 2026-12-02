@@ -97,9 +97,30 @@ export interface BattleTacticMeta {
   desc: string;
 }
 
+export interface UnitBattleMod {
+  hpMultAdd?: number;
+  atkMultAdd?: number;
+  defMultAdd?: number;
+  spdMultAdd?: number;
+  critAdd?: number;
+  dodgeAdd?: number;
+  startEnergyAdd?: number;
+  initShieldAdd?: number;
+  initShieldPct?: number;
+  regenAdd?: number;
+}
+
+export interface SideModifier {
+  unitMod?: (unit: BattleUnitSnapshot) => UnitBattleMod | undefined;
+  initialHpRatioByKey?: Record<string, number>;
+  initialEnergyByKey?: Record<string, number>;
+}
+
 export interface BattleSimOptions {
   tacticId?: BattleTacticId | string;
   weekRuleId?: WeeklyRuleId | string;
+  sideAMod?: SideModifier;
+  sideBMod?: SideModifier;
 }
 
 export interface BattleUnitSnapshot {
@@ -181,6 +202,7 @@ export interface BattleEvent {
 
 export interface BattleUnitSummary {
   uid: string;
+  cardKey: string;
   side: BattleSide;
   slot: number;
   displayName: string;
@@ -976,29 +998,57 @@ export function simulateBattle(
       bonusEnergy += 25;
     }
 
-    const maxHp = Math.round(u.stats.maxHp * hpMult);
-    const atk = Math.round(u.stats.atk * atkMult);
-    const def = Math.round(u.stats.def * defMult);
-    const spd = Math.round(u.stats.spd * spdMult);
-    const crit = clamp(u.stats.crit + critAdd, 0.03, 0.72);
-    const dodge = clamp(u.stats.dodge + mod.dodgeAdd, 0.02, 0.35);
-    const startEnergy = clamp(mod.startEnergy + (u.hasEarlyTalent ? 45 : 0) + bonusEnergy, 0, 95);
+    const sideMod = u.side === 'A' ? options.sideAMod : options.sideBMod;
+    const extra = sideMod?.unitMod?.(u);
+    let dodgeAdd = 0;
+    let extraShield = 0;
+    let extraRegen = 0;
+    if (extra) {
+      hpMult += extra.hpMultAdd ?? 0;
+      atkMult += extra.atkMultAdd ?? 0;
+      defMult += extra.defMultAdd ?? 0;
+      spdMult += extra.spdMultAdd ?? 0;
+      critAdd += extra.critAdd ?? 0;
+      dodgeAdd += extra.dodgeAdd ?? 0;
+      bonusEnergy += extra.startEnergyAdd ?? 0;
+      extraShield += extra.initShieldAdd ?? 0;
+      extraRegen += extra.regenAdd ?? 0;
+    }
+
+    const maxHp = Math.max(20, Math.round(u.stats.maxHp * Math.max(0.25, hpMult)));
+    const atk = Math.max(4, Math.round(u.stats.atk * Math.max(0.25, atkMult)));
+    const def = Math.max(1, Math.round(u.stats.def * Math.max(0.2, defMult)));
+    const spd = Math.max(20, Math.round(u.stats.spd * Math.max(0.3, spdMult)));
+    const crit = clamp(u.stats.crit + critAdd, 0.03, 0.78);
+    const dodge = clamp(u.stats.dodge + mod.dodgeAdd + dodgeAdd, 0.02, 0.42);
+    const energyOverride = sideMod?.initialEnergyByKey?.[u.card.key];
+    const startEnergy = clamp(
+      mod.startEnergy + (u.hasEarlyTalent ? 45 : 0) + bonusEnergy + (energyOverride ?? 0),
+      0,
+      100,
+    );
     const tacticShield =
       u.side === 'A' && tactic?.id === 'iron_bastion' && u.front ? Math.round(maxHp * 0.22) : 0;
+    const pctShield = extra?.initShieldPct ? Math.round(maxHp * extra.initShieldPct) : 0;
+    const initRatio = sideMod?.initialHpRatioByKey?.[u.card.key];
+    const startHp =
+      typeof initRatio === 'number' && Number.isFinite(initRatio)
+        ? Math.max(1, Math.min(maxHp, Math.round(maxHp * clamp(initRatio, 0.01, 1))))
+        : maxHp;
 
     return {
       snap: u,
       mod,
       passiveSet,
       maxHp,
-      hp: maxHp,
-      shield: u.stats.initShield + tacticShield,
+      hp: startHp,
+      shield: u.stats.initShield + tacticShield + extraShield + pctShield,
       atk,
       def,
       spd,
       crit,
       dodge,
-      regen: u.stats.regen,
+      regen: Math.max(0, u.stats.regen + extraRegen),
       energy: startEnergy,
       gauge: 0,
       alive: true,
@@ -1631,6 +1681,7 @@ export function simulateBattle(
 
   const summaries: BattleUnitSummary[] = all.map((u) => ({
     uid: u.snap.uid,
+    cardKey: u.snap.card.key,
     side: u.snap.side,
     slot: u.snap.slot,
     displayName: u.snap.displayName,

@@ -23,6 +23,7 @@ import type {
   ServerMessageType,
   ServerPayloadMap,
   SocialEventPayload,
+  TowerLeaderboardPayload,
   SocialListPayload,
   SocialSearchPayload,
   WorldBroadcastPayload,
@@ -290,6 +291,15 @@ export class GameClient {
   async getPvpState(): Promise<PvpStatePayload> {
     const res = await this.request('pvp.state', {});
     if (res.type !== 'pvp.state.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 拉取时空之塔排行榜 */
+  async getTowerLeaderboard(): Promise<TowerLeaderboardPayload> {
+    const res = await this.request('tower.leaderboard', {});
+    if (res.type !== 'tower.leaderboard.ok') {
       throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
     }
     return res.payload;

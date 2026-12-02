@@ -1666,3 +1666,404 @@ body.batch-mode #frame>main::-webkit-scrollbar-thumb{background:rgba(34,27,37,.2
 .pvp-log-line.is-tactic{color:#8a5600;font-weight:700;background:rgba(200,140,36,.12);border-radius:4px;padding:2px 6px}
 
 
+
+/* ==================== 时空之塔 (Chrono Spire) ==================== */
+.tower-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 24px;
+}
+.tower-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.tower-stat-box {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  padding: 10px 8px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tower-stat-box span {
+  font-size: 11px;
+  opacity: 0.72;
+}
+.tower-stat-box strong {
+  font-size: 18px;
+  color: #f6d57f;
+}
+.tower-rules-card,
+.tower-panel,
+.tower-section {
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 14px;
+}
+.tower-rules-card h3,
+.tower-panel h3,
+.tower-section h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.tower-rules-card ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.5;
+  opacity: 0.9;
+}
+.tower-actions-center {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+.tower-notice {
+  background: rgba(246, 213, 127, 0.14);
+  border: 1px solid rgba(246, 213, 127, 0.4);
+  color: #f6d57f;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.tower-relics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.tower-relics-label {
+  opacity: 0.75;
+}
+.tower-relic-chip {
+  background: rgba(140, 118, 255, 0.18);
+  border: 1px solid rgba(168, 150, 255, 0.35);
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: help;
+}
+.tower-tactic-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+  font-size: 12px;
+}
+.tower-tactic-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: inherit;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.tower-tactic-btn.selected {
+  background: rgba(246, 213, 127, 0.2);
+  border-color: #f6d57f;
+  color: #f6d57f;
+}
+.tower-nodes-grid,
+.tower-choices-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+.tower-node-card,
+.tower-choice-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  padding: 12px;
+  color: inherit;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+.tower-choice-card {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.tower-node-card:hover:not(:disabled),
+.tower-choice-card:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: rgba(246, 213, 127, 0.65);
+}
+.tower-choice-card:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.tower-node-card.type-boss {
+  border-color: rgba(240, 96, 120, 0.55);
+  background: rgba(240, 96, 120, 0.1);
+}
+.tower-node-card.type-elite {
+  border-color: rgba(188, 120, 255, 0.5);
+}
+.tower-node-icon {
+  font-size: 22px;
+  line-height: 1;
+}
+.tower-node-body {
+  flex: 1;
+  min-width: 0;
+}
+.tower-node-body strong,
+.tower-choice-card strong {
+  display: block;
+  font-size: 14px;
+}
+.tower-node-body p,
+.tower-choice-card p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  opacity: 0.78;
+  line-height: 1.4;
+}
+.tower-node-go {
+  font-size: 12px;
+  color: #f6d57f;
+  white-space: nowrap;
+}
+.tower-price {
+  margin-top: auto;
+  font-size: 13px;
+  font-weight: 600;
+  color: #f6d57f;
+}
+.tower-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.tower-hint {
+  font-size: 12px;
+  opacity: 0.68;
+}
+.tower-roster-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 8px;
+}
+.tower-unit-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.tower-unit-card.active {
+  border-color: rgba(114, 214, 152, 0.65);
+  background: rgba(114, 214, 152, 0.08);
+}
+.tower-unit-card.dead {
+  opacity: 0.45;
+}
+.tower-unit-preview {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.tower-portrait {
+  width: 56px;
+  height: 30px;
+  border-radius: 4px;
+  image-rendering: pixelated;
+  display: block;
+}
+.tower-unit-info {
+  flex: 1;
+  min-width: 0;
+}
+.tower-unit-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+.tower-unit-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tower-unit-cost {
+  margin-left: auto;
+  opacity: 0.72;
+  font-size: 11px;
+}
+.tower-tier {
+  font-size: 10px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+}
+.tower-hp-bar {
+  height: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  overflow: hidden;
+  margin: 5px 0 4px;
+}
+.tower-hp-bar i {
+  display: block;
+  height: 100%;
+  background: #6ad492;
+}
+.tower-unit-meta {
+  display: flex;
+  gap: 6px;
+  font-size: 11px;
+  opacity: 0.8;
+}
+.tower-tag.ok {
+  color: #7ee3a2;
+}
+.tower-tag.warn {
+  color: #f6c05e;
+}
+.tower-tag.danger {
+  color: #f27482;
+}
+.tower-slot-btn {
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.tower-slot-btn.on {
+  background: rgba(114, 214, 152, 0.22);
+  border-color: #72d698;
+  color: #9df0bc;
+}
+.tower-result-banner {
+  padding: 10px 12px;
+  border-radius: 10px;
+  margin-bottom: 10px;
+}
+.tower-result-banner.win {
+  background: rgba(114, 214, 152, 0.14);
+  border: 1px solid rgba(114, 214, 152, 0.45);
+}
+.tower-result-banner.loss {
+  background: rgba(242, 116, 130, 0.14);
+  border: 1px solid rgba(242, 116, 130, 0.45);
+}
+.tower-summary-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 10px;
+  font-size: 12px;
+}
+.tower-summary-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.tower-summary-row.dead {
+  opacity: 0.55;
+}
+.tower-battle-log {
+  background: rgba(0, 0, 0, 0.25);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  max-height: 160px;
+  overflow-y: auto;
+  margin-bottom: 10px;
+}
+.tower-event-body {
+  font-size: 13px;
+  line-height: 1.6;
+  opacity: 0.9;
+  margin: 0 0 12px;
+}
+@media (max-width: 560px) {
+  .tower-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.tower-tabs {
+  display: flex;
+  gap: 8px;
+}
+.tower-rank-mine {
+  background: rgba(246, 213, 127, 0.12);
+  border: 1px solid rgba(246, 213, 127, 0.35);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+  margin-bottom: 10px;
+}
+.tower-rank-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tower-rank-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.tower-rank-row.me {
+  border-color: rgba(114, 214, 152, 0.6);
+  background: rgba(114, 214, 152, 0.1);
+}
+.tower-rank-pos {
+  width: 30px;
+  text-align: center;
+  font-weight: 700;
+  font-size: 14px;
+}
+.tower-rank-user {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tower-rank-user strong {
+  font-size: 13px;
+}
+.tower-rank-user span {
+  font-size: 11px;
+  opacity: 0.72;
+}
+.tower-rank-floor {
+  font-size: 15px;
+  color: #f6d57f;
+}

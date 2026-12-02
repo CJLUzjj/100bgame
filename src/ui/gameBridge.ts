@@ -14,6 +14,7 @@ import type {
   SocialEventPayload,
   SocialListPayload,
   SocialSearchPayload,
+  TowerLeaderboardPayload,
   WorldBroadcastPayload,
 } from '../../server/protocol.ts';
 import type { LangCode } from '../types';
@@ -56,6 +57,7 @@ export interface PvpTransport {
   matchPvpOpponents: (excludeUids?: number[]) => Promise<PvpOpponentDTO[]>;
   getPvpOpponent: (uid: number) => Promise<PvpOpponentDTO | null>;
   reportPvpBattle: (payload: ClientPayloadMap['pvp.report']) => Promise<PvpReportResultPayload>;
+  getTowerLeaderboard?: () => Promise<TowerLeaderboardPayload>;
 }
 
 export interface GiftTransport {

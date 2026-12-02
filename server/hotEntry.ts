@@ -31,6 +31,7 @@ import {
   handlePvpOpponent,
   handlePvpReport,
   handlePvpState,
+  handleTowerLeaderboard,
 } from './handlers/pvp.js';
 import { handlePing } from './handlers/session.js';
 import {
@@ -116,6 +117,7 @@ export function createHotModule(deps: HotModuleDeps): HotModuleInstance {
     'pvp.match': { requireAuth: true, handler: handlePvpMatch },
     'pvp.opponent': { requireAuth: true, handler: handlePvpOpponent },
     'pvp.report': { requireAuth: true, handler: handlePvpReport },
+    'tower.leaderboard': { requireAuth: true, handler: handleTowerLeaderboard },
   };
 
   return {

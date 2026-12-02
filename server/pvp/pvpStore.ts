@@ -8,6 +8,8 @@ import type {
   PvpOpponentDTO,
   PvpProfileDTO,
   PvpSlotCardDTO,
+  TowerLeaderboardEntryDTO,
+  TowerLeaderboardPayload,
 } from '../protocol.js';
 
 const DEFAULT_RATING = 1000;
@@ -416,5 +418,102 @@ export class PvpStore {
       rounds: d.rounds,
       isFriendMatch: d.isFriendMatch,
     }));
+  }
+
+  async getTowerLeaderboard(me: Player, limit = 20): Promise<TowerLeaderboardPayload> {
+    const docs = await this.db.players
+      .find({ 'saveData.tower.bestFloor': { $gt: 0 } })
+      .sort({
+        'saveData.tower.bestFloor': -1,
+        'saveData.tower.bossesDefeated': -1,
+        'saveData.tower.totalWins': -1,
+        updatedAt: -1,
+      })
+      .limit(limit + 10)
+      .toArray();
+
+    const byUid = new Map<number, Omit<TowerLeaderboardEntryDTO, 'rank'>>();
+    for (const d of docs) {
+      const tower = (d.saveData?.tower ?? null) as Record<string, unknown> | null;
+      const bestFloor =
+        tower && typeof tower.bestFloor === 'number' && Number.isSafeInteger(tower.bestFloor)
+          ? tower.bestFloor
+          : 0;
+      if (bestFloor <= 0) continue;
+      const lvObj = (d.saveData?.level ?? null) as { lv?: unknown } | null;
+      const lv = typeof lvObj?.lv === 'number' && Number.isSafeInteger(lvObj.lv) ? lvObj.lv : 1;
+      byUid.set(d.uid, {
+        uid: d.uid,
+        name: d.name || `旅人 #${d.uid}`,
+        lv,
+        bestFloor,
+        totalWins:
+          tower && typeof tower.totalWins === 'number' && Number.isSafeInteger(tower.totalWins)
+            ? tower.totalWins
+            : 0,
+        bossesDefeated:
+          tower && typeof tower.bossesDefeated === 'number' && Number.isSafeInteger(tower.bossesDefeated)
+            ? tower.bossesDefeated
+            : 0,
+      });
+    }
+
+    // Merge current online player's live in-memory saveData
+    const myTower = (me.saveData?.tower ?? null) as Record<string, unknown> | null;
+    const myBest =
+      myTower && typeof myTower.bestFloor === 'number' && Number.isSafeInteger(myTower.bestFloor)
+        ? myTower.bestFloor
+        : 0;
+    const myLvObj = (me.saveData?.level ?? null) as { lv?: unknown } | null;
+    const myLv = typeof myLvObj?.lv === 'number' && Number.isSafeInteger(myLvObj.lv) ? myLvObj.lv : 1;
+    if (myBest > 0) {
+      byUid.set(me.uid, {
+        uid: me.uid,
+        name: me.name || `旅人 #${me.uid}`,
+        lv: myLv,
+        bestFloor: myBest,
+        totalWins:
+          myTower && typeof myTower.totalWins === 'number' && Number.isSafeInteger(myTower.totalWins)
+            ? myTower.totalWins
+            : 0,
+        bossesDefeated:
+          myTower && typeof myTower.bossesDefeated === 'number' && Number.isSafeInteger(myTower.bossesDefeated)
+            ? myTower.bossesDefeated
+            : 0,
+      });
+    }
+
+    const sorted = [...byUid.values()].sort(
+      (a, b) =>
+        b.bestFloor - a.bestFloor ||
+        b.bossesDefeated - a.bossesDefeated ||
+        b.totalWins - a.totalWins ||
+        a.uid - b.uid,
+    );
+
+    const entries: TowerLeaderboardEntryDTO[] = sorted.slice(0, limit).map((e, i) => ({
+      rank: i + 1,
+      ...e,
+    }));
+
+    let myRank: TowerLeaderboardEntryDTO | null = entries.find((e) => e.uid === me.uid) ?? null;
+    if (!myRank) {
+      const idx = sorted.findIndex((e) => e.uid === me.uid);
+      if (idx >= 0) {
+        myRank = { rank: idx + 1, ...sorted[idx]! };
+      } else {
+        myRank = {
+          rank: 0,
+          uid: me.uid,
+          name: me.name || `旅人 #${me.uid}`,
+          lv: myLv,
+          bestFloor: myBest,
+          totalWins: 0,
+          bossesDefeated: 0,
+        };
+      }
+    }
+
+    return { entries, myRank };
   }
 }
