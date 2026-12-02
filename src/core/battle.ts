@@ -265,8 +265,12 @@ export function calcRatingDelta(
   const expected = 1 / (1 + 10 ** ((oppRating - myRating) / 400));
   const actual = result === 'win' ? 1 : result === 'draw' ? 0.5 : 0;
   const raw = Math.round(k * (actual - expected));
-  if (result === 'win') return Math.max(8, raw);
-  if (result === 'loss') return Math.min(-6, raw);
+  if (result === 'win') {
+    const gap = myRating - oppRating;
+    const floor = gap >= 600 ? 1 : gap >= 350 ? 2 : 6;
+    return Math.max(floor, raw);
+  }
+  if (result === 'loss') return Math.min(-5, raw);
   return raw;
 }
 

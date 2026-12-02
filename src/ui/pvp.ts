@@ -459,11 +459,36 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
     const myLineup: PvpSlotCard[] = b.report.unitsA.map((u) => ({ ...u.card }));
     const oppLineup: PvpSlotCard[] = b.report.unitsB.map((u) => ({ ...u.card }));
 
-    // 客户端权威直接更新本地存档战绩
+    // 客户端直接更新本地存档战绩（含 12 小时同对手防刷分衰减）
     if (!b.isFriendMatch) {
+      let countWin = result === 'win';
+      if (result === 'win') {
+        const windowStart = Date.now() - 12 * 3600 * 1000;
+        const recentRepeatWins = save.pvp.history.filter(
+          (h) =>
+            !h.isFriendMatch &&
+            h.result === 'win' &&
+            h.at >= windowStart &&
+            (b.opponent.uid > 0
+              ? h.opponentUid === b.opponent.uid
+              : h.opponentUid === 0 && h.opponentName === b.opponent.name),
+        ).length;
+        if (recentRepeatWins >= 3) {
+          b.ratingDelta = 0;
+          b.ratingAfter = b.myRatingBefore;
+          countWin = false;
+          showNotice('近期多次击败同一对手，本次不计排位分与胜场');
+        } else if (recentRepeatWins === 2) {
+          b.ratingDelta = b.ratingDelta > 0 ? Math.max(1, Math.round(b.ratingDelta * 0.2)) : 0;
+          b.ratingAfter = Math.max(400, b.myRatingBefore + b.ratingDelta);
+        } else if (recentRepeatWins === 1) {
+          b.ratingDelta = b.ratingDelta > 0 ? Math.max(1, Math.round(b.ratingDelta * 0.5)) : 0;
+          b.ratingAfter = Math.max(400, b.myRatingBefore + b.ratingDelta);
+        }
+      }
       save.pvp.rating = b.ratingAfter;
       save.pvp.bestRating = Math.max(save.pvp.bestRating, b.ratingAfter);
-      if (result === 'win') {
+      if (countWin) {
         save.pvp.wins += 1;
         save.pvp.streak += 1;
       } else if (result === 'loss') {
@@ -525,7 +550,13 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
           if (battle === b) {
             b.ratingDelta = res.log.attackerDelta;
             b.ratingAfter = res.profile.rating;
-            if (isVisible()) updateBattleStageDOM();
+            if (!b.isFriendMatch && result === 'win' && res.log.attackerDelta === 0) {
+              showNotice('近期多次击败同一对手，本次不计排位分与胜场');
+            }
+            if (isVisible()) {
+              if (b.finished) render();
+              else updateBattleStageDOM();
+            }
           }
         })
         .catch(() => undefined);

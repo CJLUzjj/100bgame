@@ -201,8 +201,25 @@ export class PvpStore {
   }
 
   async matchOpponents(myUid: number, myRating: number, excludeUids: number[] = [], limit = 3): Promise<PvpOpponentDTO[]> {
-    const exclude = Array.from(new Set([myUid, ...excludeUids]));
-    // 优先匹配已发布防守阵容、且分段在 ±350 内的真人玩家
+    const sixHoursAgo = Date.now() - 6 * 3600 * 1000;
+    const recentWins = await this.db.arenaBattles
+      .find(
+        {
+          attackerUid: myUid,
+          defenderUid: { $gt: 0 },
+          result: 'win',
+          isFriendMatch: false,
+          at: { $gte: sixHoursAgo },
+        },
+        { projection: { defenderUid: 1 } },
+      )
+      .limit(30)
+      .toArray();
+    const recentBeatUids = recentWins.map((r) => r.defenderUid);
+
+    const baseExclude = Array.from(new Set([myUid, ...excludeUids]));
+    const exclude = Array.from(new Set([...baseExclude, ...recentBeatUids]));
+    // 优先匹配已发布防守阵容、分段在 ±350 内且近期未击败过的真人玩家
     const nearDocs = await this.db.arenaProfiles
       .find({
         uid: { $nin: exclude },
@@ -224,6 +241,20 @@ export class PvpStore {
         .limit(24)
         .toArray();
       pool = pool.concat(wideDocs);
+    }
+
+    // 若全服活跃对手不足，再放宽最近击败过的玩家
+    if (pool.length < limit && recentBeatUids.length > 0) {
+      const seen = new Set([...baseExclude, ...pool.map((d) => d.uid)]);
+      const fallbackDocs = await this.db.arenaProfiles
+        .find({
+          uid: { $nin: [...seen] },
+          'defenseLineup.0': { $exists: true },
+        })
+        .sort({ updatedAt: -1 })
+        .limit(limit)
+        .toArray();
+      pool = pool.concat(fallbackDocs);
     }
 
     // 随机打乱并按与自己积分接近度挑出最多 limit 名
@@ -283,12 +314,38 @@ export class PvpStore {
   ): Promise<{ log: PvpBattleLogDTO; profile: PvpProfileDTO }> {
     const atkProfile = await this.ensureProfile(attacker);
     const ranked = !input.isFriendMatch;
-    const clampedDelta = ranked ? Math.max(-50, Math.min(50, Math.round(input.attackerDelta))) : 0;
+    const now = Date.now();
+    let clampedDelta = ranked ? Math.max(-50, Math.min(50, Math.round(input.attackerDelta))) : 0;
+    let countWin = ranked && input.result === 'win';
+
+    // 同对手防刷分衰减：12小时内反复击败同一对手，第2次50%分、第3次20%分、第4次起+0分且不计胜场
+    if (ranked && input.result === 'win') {
+      const windowStart = now - 12 * 3600 * 1000;
+      const oppQuery =
+        input.opponentUid > 0
+          ? { defenderUid: input.opponentUid }
+          : { defenderUid: 0, defenderName: input.opponentName.slice(0, 32) };
+      const recentRepeatWins = await this.db.arenaBattles.countDocuments({
+        attackerUid: attacker.uid,
+        ...oppQuery,
+        result: 'win',
+        isFriendMatch: false,
+        at: { $gte: windowStart },
+      });
+      if (recentRepeatWins >= 3) {
+        clampedDelta = 0;
+        countWin = false;
+      } else if (recentRepeatWins === 2) {
+        clampedDelta = clampedDelta > 0 ? Math.max(1, Math.round(clampedDelta * 0.2)) : 0;
+      } else if (recentRepeatWins === 1) {
+        clampedDelta = clampedDelta > 0 ? Math.max(1, Math.round(clampedDelta * 0.5)) : 0;
+      }
+    }
+
     const newAtkRating = Math.max(MIN_RATING, atkProfile.rating + clampedDelta);
-    const newAtkWins = atkProfile.wins + (ranked && input.result === 'win' ? 1 : 0);
+    const newAtkWins = atkProfile.wins + (countWin ? 1 : 0);
     const newAtkLosses = atkProfile.losses + (ranked && input.result === 'loss' ? 1 : 0);
     const newAtkBest = Math.max(atkProfile.bestRating, newAtkRating);
-    const now = Date.now();
 
     await this.db.arenaProfiles.updateOne(
       { uid: attacker.uid },
@@ -311,7 +368,7 @@ export class PvpStore {
     if (input.opponentUid > 0 && input.opponentUid !== attacker.uid) {
       const defProfile = await this.db.arenaProfiles.findOne({ uid: input.opponentUid });
       if (defProfile) {
-        if (ranked) {
+        if (ranked && (input.result !== 'win' || countWin)) {
           defDelta =
             input.result === 'win'
               ? -Math.min(10, Math.max(2, Math.round(Math.abs(clampedDelta) * 0.35)))
