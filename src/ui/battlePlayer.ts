@@ -230,7 +230,7 @@ export function mountBattlePlayer(opts: BattlePlayerOptions): BattlePlayerHandle
       if (fxHost) {
         const unitFloaters = floaters.filter((f) => f.uid === uid);
         fxHost.innerHTML = unitFloaters
-          .map((f) => `<span class="pvp-pop is-${f.kind}">${esc(f.text)}</span>`)
+          .map((f) => `<span class="pvp-floater is-${f.kind}">${esc(f.text)}</span>`)
           .join('');
       }
     });
@@ -372,16 +372,16 @@ export function mountBattlePlayer(opts: BattlePlayerOptions): BattlePlayerHandle
           </div>
         </div>
 
-        <div class="pvp-stage">
-          <div class="pvp-side-label side-b">${esc(sideBLabel)}</div>
-          <div class="pvp-row back">${renderRow(report.unitsB, BACK_SLOTS)}</div>
-          <div class="pvp-row front">${renderRow(report.unitsB, FRONT_SLOTS)}</div>
+        <div class="pvp-board">
+          <div class="pvp-side-bar"><div class="pvp-side-who"><b>${esc(sideBLabel)}</b></div></div>
+          <div class="pvp-row pvp-row-back is-enemy">${renderRow(report.unitsB, BACK_SLOTS)}</div>
+          <div class="pvp-row pvp-row-front is-enemy">${renderRow(report.unitsB, FRONT_SLOTS)}</div>
 
-          <div class="pvp-callout is-${calloutKind}" data-bp-callout>${esc(callout)}</div>
+          <div class="pvp-clash-zone"><div class="pvp-callout is-${calloutKind}" data-bp-callout>${esc(callout)}</div></div>
 
-          <div class="pvp-row front">${renderRow(report.unitsA, FRONT_SLOTS)}</div>
-          <div class="pvp-row back">${renderRow(report.unitsA, BACK_SLOTS)}</div>
-          <div class="pvp-side-label side-a">${esc(sideALabel)}</div>
+          <div class="pvp-row pvp-row-front">${renderRow(report.unitsA, FRONT_SLOTS)}</div>
+          <div class="pvp-row pvp-row-back">${renderRow(report.unitsA, BACK_SLOTS)}</div>
+          <div class="pvp-side-bar"><div class="pvp-side-who"><b>${esc(sideALabel)}</b></div></div>
         </div>
 
         <div class="pvp-log" data-bp-log>
