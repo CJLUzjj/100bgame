@@ -3,6 +3,7 @@ import type { ServerConfig } from './config.js';
 import { createLogger } from './logger.js';
 import type { PlayerStore } from './player/playerStore.js';
 import type { ClientEnvelope, ClientMessageType, ClientPayloadMap } from './protocol.js';
+import type { PvpStore } from './pvp/pvpStore.js';
 import type { Session, SessionManager } from './session.js';
 import type { SocialStore } from './social/socialStore.js';
 
@@ -15,6 +16,7 @@ export interface ServerContext {
   accounts: AccountService;
   players: PlayerStore;
   social: SocialStore;
+  pvp: PvpStore;
 }
 
 export type Handler<K extends ClientMessageType> = (

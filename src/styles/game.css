@@ -751,8 +751,8 @@ body.fresh .home-entries,body.fresh .tray-wrap,body.fresh .counter,body.fresh .t
 @media (prefers-reduced-motion:reduce){.offer:before,.offer:after{animation:none!important}}
 
 /* ===== trophies ===== */
-.home-entries{grid-template-columns:repeat(4,1fr)}
-.entry{gap:6px;font-size:12.5px;letter-spacing:.14em}
+.home-entries{grid-template-columns:repeat(5,1fr)}
+.entry{gap:4px;font-size:12px;letter-spacing:.08em}
 .entry-icon,.entry-icon svg{width:20px;height:20px}
 .entry.has-dot .entry-icon:before{content:"";position:absolute;top:-3px;right:-4px;width:8px;height:8px;border-radius:50%;background:#ff4f5e;box-shadow:0 0 0 2px #251e39}
 .entry-icon{position:relative}
@@ -1165,7 +1165,7 @@ html.tab-layout #frame>main>section:not(#homeView){flex-shrink:0;padding-top:12p
 .dock-drawer{position:absolute;left:0;right:0;bottom:calc(100% - 2px);z-index:12;display:grid;grid-template-rows:0fr;opacity:0;pointer-events:none;transform:translateY(8px);transition:grid-template-rows .24s var(--ease),opacity .2s ease,transform .24s var(--ease)}
 .dock-drawer.open{grid-template-rows:1fr;opacity:1;pointer-events:auto;transform:translateY(0)}
 .dock-drawer-inner{overflow:hidden;padding:4px 0 6px}
-.dock-drawer-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:7px;border-radius:20px;background:linear-gradient(180deg,#33294d,#1d1633);box-shadow:inset 0 0 0 1px #e6c27a66,inset 0 1px 0 #ffffff24,0 16px 32px -12px #140f26cc}
+.dock-drawer-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:7px;border-radius:20px;background:linear-gradient(180deg,#33294d,#1d1633);box-shadow:inset 0 0 0 1px #e6c27a66,inset 0 1px 0 #ffffff24,0 16px 32px -12px #140f26cc}
 .dock-drawer .drawer-entry{position:relative;display:flex;align-items:center;justify-content:center;gap:6px;height:44px;padding:0 8px;border:0;border-radius:14px;background:#ffffff0d;color:#f3ead6cc;font-size:12.5px;font-weight:700;letter-spacing:.12em;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .dock-drawer .drawer-entry:hover{background:#ffffff1a;color:#fff7e2}
 .dock-drawer .drawer-entry.selected{color:#fff2c9;background:linear-gradient(180deg,#201a30,#514065);box-shadow:inset 0 2px 6px #100b1dba,inset 0 0 0 1.5px #e6c27ab3}
@@ -1293,3 +1293,236 @@ body.fresh .dock-drawer{visibility:hidden}
 .showcase-card .sc-score{grid-column:2;grid-row:1/span 2;font-size:14px;font-weight:850;color:#8a5a1c;font-variant-numeric:tabular-nums}
 
 /* Archive Auth Gate styles moved to src/styles/auth.css for instant first-paint */
+
+/* ===== Async PvP Auto-Battle Arena ===== */
+.pvp{gap:10px}
+.pvp-mode-pill{font-size:11px;font-weight:750;padding:4px 10px;border-radius:12px;letter-spacing:.06em}
+.pvp-mode-pill.on{background:#1f9d551a;color:#1b7a43;border:1px solid #22b56144}
+.pvp-mode-pill.off{background:#f3e6ca;color:#7a541a;border:1px solid #d7c7a7}
+.pvp-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.pvp-tabs button{height:35px;border:1px solid #e2d8c5;border-radius:12px;background:#fffdf8;color:var(--dim);font-size:12.5px;font-weight:750;letter-spacing:.08em;cursor:pointer;transition:all .15s}
+.pvp-tabs button.active{background:linear-gradient(180deg,#3d3160,#231b3b);border-color:#231b3b;color:#ffe9a6;box-shadow:inset 0 0 0 1px #e6c27a66}
+
+/* Hero rank card */
+.pvp-hero-top{display:flex;align-items:center;gap:12px}
+.pvp-rank-crest{width:62px;height:62px;flex:none;border-radius:16px;background:linear-gradient(150deg,var(--tier-c),#211936);color:#fff6dc;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;box-shadow:inset 0 0 0 1.2px #ffe9a688,0 10px 18px -12px #1c1630cc}
+.pvp-rank-crest b{font-size:19px;font-weight:900;line-height:1;letter-spacing:.06em}
+.pvp-rank-crest span{font-size:9.5px;font-weight:700;opacity:.92;letter-spacing:.04em}
+.pvp-hero-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.pvp-hero-rating{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.pvp-hero-rating strong{font-size:24px;font-weight:900;color:var(--ink);font-variant-numeric:tabular-nums;line-height:1}
+.pvp-hero-rating span{font-size:11.5px;color:var(--dim)}
+.pvp-hero-stats{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums}
+.pvp-hero-stats b{color:var(--ink);font-weight:800}
+.pvp-hero-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+
+/* Mini team preview */
+.pvp-budget-pill{font-size:11px;font-weight:800;padding:3px 9px;border-radius:10px;background:#f3e6ca;color:#6c4814;font-variant-numeric:tabular-nums}
+.pvp-budget-pill.over{background:#b83242;color:#fff}
+.pvp-mini-lineup{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.pvp-mini-slot{position:relative;padding:0 0 4px;border:1px solid #dfd5c2;border-radius:11px;background:#fffdf8;overflow:hidden;display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer}
+.pvp-mini-slot.empty{min-height:60px;justify-content:center;border-style:dashed;color:var(--dim);font-size:11px;font-weight:700;background:#f8f3e9}
+.pvp-mini-slot canvas{width:100%;aspect-ratio:84/44;display:block;image-rendering:pixelated;background:#1e1730}
+.pvp-mini-slot i{position:absolute;top:2px;left:3px;font-style:normal;font-size:8.5px;font-weight:850;padding:1px 4px;border-radius:5px;background:#1c1630cc;color:#ffe9a6}
+.pvp-mini-slot b{font-size:10px;font-weight:750;color:var(--ink);max-width:100%;padding:0 3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pvp-mini-slot.UR{border-color:#c084fc}
+.pvp-mini-slot.SSR{border-color:#e5b246}
+.pvp-mini-slot.SR{border-color:#9e82d8}
+
+/* Synergies & chips */
+.pvp-syn-strip{display:flex;flex-wrap:wrap;gap:5px}
+.pvp-syn-pill{font-size:10.5px;font-weight:750;padding:3px 8px;border-radius:9px;background:#2a234014;color:#2a2340;border:1px solid #2a234022}
+.pvp-syn-pill.lv-2{background:linear-gradient(135deg,#3d3160,#231b3b);color:#ffe9a6;border-color:#e6c27a88}
+.pvp-syn-none{font-size:11px;color:var(--dim)}
+.pvp-tier-chip{display:inline-flex;align-items:center;font-size:10.5px;font-weight:750;padding:2px 7px;border-radius:8px;background:color-mix(in srgb,var(--tier-c) 15%,#fff);color:var(--tier-c);border:1px solid color-mix(in srgb,var(--tier-c) 35%,transparent);white-space:nowrap}
+
+/* Opponent list */
+.pvp-opp-list{display:flex;flex-direction:column;gap:9px}
+.pvp-opp-card{padding:10px;border-radius:14px;background:#fffdf9;border:1px solid #e6dcc8;display:flex;flex-direction:column;gap:7px}
+.pvp-opp-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.pvp-opp-id{display:flex;align-items:center;gap:5px;min-width:0;flex-wrap:wrap}
+.pvp-opp-id b{font-size:13.5px;font-weight:800;color:var(--ink)}
+.pvp-opp-kind{font-size:10px;font-weight:800;padding:1px 6px;border-radius:6px}
+.pvp-opp-kind.real{background:#22b5611f;color:#1b7a43}
+.pvp-opp-kind.bot{background:#221b2514;color:var(--dim)}
+.pvp-opp-power{font-size:11px;font-weight:750;color:#7c561c;font-variant-numeric:tabular-nums}
+.pvp-opp-tagline{margin:-2px 0 0;font-size:11px;color:var(--dim)}
+.pvp-opp-strip{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
+.pvp-opp-mini{border:1px solid #e4dccb;border-radius:9px;background:#faf5eb;overflow:hidden;display:flex;flex-direction:column;align-items:center}
+.pvp-opp-mini canvas{width:100%;aspect-ratio:84/44;display:block;image-rendering:pixelated;background:#1e1730}
+.pvp-opp-mini span{font-size:9.5px;font-weight:700;color:var(--ink);padding:2px 2px 3px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pvp-opp-mini.mystery{justify-content:center;gap:2px;min-height:50px;background:#261f3d;color:#ffe9a6;border-color:#4b3d73}
+.pvp-opp-mini.mystery b{font-size:15px;font-weight:900;line-height:1}
+.pvp-opp-mini.mystery span{color:#e6c27acc}
+.pvp-opp-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}
+
+/* Lineup builder */
+.pvp-budget-box{display:flex;flex-direction:column;gap:5px}
+.pvp-budget-row{display:flex;justify-content:space-between;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums}
+.pvp-budget-row b{color:var(--ink);font-weight:850}
+.pvp-budget-row b.over{color:#b83242}
+.pvp-budget-track{height:7px;border-radius:4px;background:#221b2516;overflow:hidden}
+.pvp-budget-track i{display:block;height:100%;border-radius:4px;background:linear-gradient(90deg,#c9963c,#f0c860);transition:width .25s ease}
+.pvp-budget-track i.over{background:linear-gradient(90deg,#c63c4b,#ef5350)}
+
+.pvp-formation{display:flex;flex-direction:column;gap:7px;padding:10px;border-radius:14px;background:linear-gradient(180deg,#241c3b,#19132b);box-shadow:inset 0 0 0 1px #e6c27a44}
+.pvp-form-row{display:grid;gap:7px}
+.pvp-form-row.front{grid-template-columns:repeat(2,minmax(0,1fr));max-width:74%;margin:0 auto;width:100%}
+.pvp-form-row.back{grid-template-columns:repeat(3,minmax(0,1fr))}
+.pvp-form-slot{padding:0 0 5px;border:1.5px solid #ffffff26;border-radius:12px;background:#2d2448;color:#f6eedc;overflow:hidden;display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer;transition:transform .12s,border-color .15s,box-shadow .15s}
+.pvp-form-slot.empty{min-height:74px;justify-content:center;border-style:dashed;background:#ffffff08;color:#e6c27a99}
+.pvp-form-slot.empty b{font-size:18px;line-height:1}
+.pvp-form-slot.empty span{font-size:10.5px;font-weight:700}
+.pvp-form-slot.selected{border-color:#ffe9a6;box-shadow:0 0 0 2px #ffe9a655;transform:translateY(-1px)}
+.pvp-form-slot.UR{border-color:#d89cf6}
+.pvp-form-slot.SSR{border-color:#f0c25c}
+.pvp-form-art{position:relative;width:100%;aspect-ratio:84/44;background:#171126}
+.pvp-form-art canvas{width:100%;height:100%;display:block;image-rendering:pixelated}
+.pvp-form-grade{position:absolute;top:3px;left:3px;font-style:normal;font-size:9px;font-weight:850;padding:1px 5px;border-radius:5px;background:#140f24cc;color:#ffe9a6}
+.pvp-form-cost{position:absolute;bottom:3px;right:3px;font-style:normal;font-size:9px;font-weight:800;padding:1px 5px;border-radius:5px;background:#140f24cc;color:#f7f0df;font-variant-numeric:tabular-nums}
+.pvp-form-name{font-size:11px;font-weight:800;max-width:100%;padding:0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pvp-form-sub{font-size:9.5px;color:#e6c27acc;font-variant-numeric:tabular-nums}
+
+.pvp-inspector{padding:10px;border-radius:12px;background:#fffdf9;border:1px solid #e5dac5;display:flex;flex-direction:column;gap:7px;font-size:12px}
+.pvp-inspector.empty{text-align:center;color:var(--dim);padding:12px}
+.pvp-insp-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.pvp-insp-head b{display:block;font-size:13.5px;color:var(--ink)}
+.pvp-insp-btns{display:flex;gap:5px;flex:none}
+.pvp-insp-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;font-variant-numeric:tabular-nums}
+.pvp-insp-stats span{padding:4px 7px;border-radius:8px;background:#f7f2e8;color:var(--dim);font-size:11px;display:flex;justify-content:space-between}
+.pvp-insp-stats b{color:var(--ink);font-weight:800}
+.pvp-insp-skill{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:11.5px;color:var(--ink)}
+.pvp-insp-trait{font-size:11px;color:#8a5614;background:#fff5da;padding:4px 8px;border-radius:8px;border:1px solid #ecd49a}
+.pvp-lineup-actions{display:grid;grid-template-columns:1fr 1fr 1.2fr;gap:7px}
+.pvp-lineup-actions .social-mini-btn{width:100%;height:34px}
+
+/* Card picker */
+.pvp-picker-tools{display:flex;gap:7px;align-items:center}
+.pvp-picker-search{height:34px;font-size:12.5px}
+.pvp-picker-sort{height:34px;padding:0 8px;border:1px solid #dcd1bd;border-radius:11px;background:#fffdf9;color:var(--ink);font-size:12px;font-weight:700}
+.pvp-tier-chips{display:flex;gap:5px;flex-wrap:wrap}
+.pvp-chip{height:26px;padding:0 10px;border:1px solid #dfd5c2;border-radius:13px;background:#fffdf8;color:var(--dim);font-size:11px;font-weight:750;cursor:pointer}
+.pvp-chip.active{background:#2a2340;border-color:#2a2340;color:#ffe9a6}
+.pvp-picker-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.pvp-pick-card{padding:0 0 6px;border:1.5px solid #e4dccb;border-radius:11px;background:#fffdf9;overflow:hidden;text-align:left;cursor:pointer;display:flex;flex-direction:column;gap:3px;transition:border-color .15s,transform .12s}
+.pvp-pick-card:hover:not(:disabled){border-color:#cfa960;transform:translateY(-1px)}
+.pvp-pick-card:disabled{opacity:.42;cursor:not-allowed}
+.pvp-pick-card.in-team{border-color:#231b3b;box-shadow:0 0 0 1.5px #231b3b55;background:#f7f1ff}
+.pvp-pick-card.UR{border-color:#c084fc}
+.pvp-pick-card.SSR{border-color:#e5b246}
+.pvp-pick-art{position:relative;width:100%;aspect-ratio:84/44;background:#1e1730}
+.pvp-pick-art canvas{width:100%;height:100%;display:block;image-rendering:pixelated}
+.pvp-pick-in{position:absolute;top:3px;right:3px;font-size:9px;font-weight:850;padding:1px 5px;border-radius:5px;background:#22b561;color:#fff}
+.pvp-pick-meta{padding:0 6px;display:flex;flex-direction:column;gap:1px}
+.pvp-pick-meta b{font-size:11px;font-weight:800;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pvp-pick-meta span{font-size:9.5px;color:var(--dim);font-variant-numeric:tabular-nums}
+.pvp-pager{display:flex;align-items:center;justify-content:center;gap:12px}
+
+/* Rank & History */
+.pvp-tier-ladder{display:flex;flex-direction:column;gap:6px}
+.pvp-ladder-row{display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border-radius:11px;background:#fffdf9;border:1px solid #ebe3d5;font-size:12px;color:var(--dim);opacity:.72}
+.pvp-ladder-row.reached{opacity:1;border-color:#dfc48a;background:#fffaf0;color:var(--ink);font-weight:750}
+.pvp-rank-num{width:28px;height:28px;flex:none;border-radius:9px;background:#221b2512;color:var(--ink);font-size:13px;font-weight:850;display:flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums}
+.pvp-rank-num.top-1{background:linear-gradient(135deg,#ffe27a,#d4921c);color:#3a2206}
+.pvp-rank-num.top-2{background:linear-gradient(135deg,#e2e8f0,#94a3b8);color:#1e293b}
+.pvp-rank-num.top-3{background:linear-gradient(135deg,#f3c098,#b56d38);color:#3b1e0a}
+.pvp-hist-badge{width:30px;height:30px;flex:none;border-radius:10px;font-size:13px;font-weight:900;display:flex;align-items:center;justify-content:center}
+.pvp-hist-badge.is-win{background:#1f9d5520;color:#1b7a43}
+.pvp-hist-badge.is-loss{background:#b832421f;color:#a82a38}
+.pvp-hist-badge.is-draw{background:#221b2514;color:var(--dim)}
+.pvp-dir-pill{font-size:10px;font-weight:750;padding:1px 6px;border-radius:6px;background:#f3e6ca;color:#7a541a}
+
+/* Auto-battle live stage */
+.pvp-battle-wrap{display:flex;flex-direction:column;gap:8px}
+.pvp-battle-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.pvp-round-pill{font-size:12px;font-weight:850;padding:4px 11px;border-radius:12px;background:#231b3b;color:#ffe9a6;font-variant-numeric:tabular-nums}
+.pvp-speed-ctrl{display:flex;gap:4px}
+.pvp-spd-btn{height:28px;padding:0 8px;border:1px solid #dfd5c2;border-radius:9px;background:#fffdf8;color:var(--ink);font-size:11px;font-weight:800;cursor:pointer}
+.pvp-spd-btn.active{background:#231b3b;border-color:#231b3b;color:#ffe9a6}
+
+.pvp-side-bar{padding:8px 10px;border-radius:13px;background:#fffdf9;border:1px solid #e6dcc8;display:flex;flex-direction:column;gap:5px}
+.pvp-side-who{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pvp-side-who b{font-size:13px;font-weight:850;color:var(--ink)}
+
+.pvp-board{padding:10px 8px;border-radius:16px;background:radial-gradient(circle at 50% 50%,#312650 0%,#1a132c 80%);box-shadow:inset 0 0 0 1px #e6c27a55,0 14px 28px -14px #120b24cc;display:flex;flex-direction:column;gap:7px}
+.pvp-row{display:grid;gap:6px}
+.pvp-row-back{grid-template-columns:repeat(3,minmax(0,1fr))}
+.pvp-row-front{grid-template-columns:repeat(2,minmax(0,1fr));max-width:72%;margin:0 auto;width:100%}
+.pvp-clash-zone{min-height:28px;display:flex;align-items:center;justify-content:center;padding:2px 4px}
+.pvp-callout{font-size:11.5px;font-weight:800;padding:4px 12px;border-radius:12px;background:#ffffff14;color:#f7f0e2;text-align:center;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:all .18s}
+.pvp-callout.is-skill{background:linear-gradient(90deg,#5b3a99,#3a2468);color:#ffe9a6;box-shadow:0 0 0 1px #e6c27a88}
+.pvp-callout.is-wish{background:linear-gradient(90deg,#8b5a14,#c98a22);color:#fff8dc;box-shadow:0 0 14px #f5c35188}
+.pvp-callout.is-fatigue{background:#8b2635;color:#fff}
+
+.pvp-unit-empty{min-height:82px;border:1px dashed #ffffff1a;border-radius:11px;display:flex;align-items:center;justify-content:center;color:#ffffff2e;font-size:10px;font-weight:700}
+.pvp-unit{position:relative;border:1.5px solid #ffffff2b;border-radius:11px;background:#261e3e;color:#f6eedc;overflow:visible;padding:0 0 5px;display:flex;flex-direction:column;gap:2px;transition:transform .18s ease,opacity .25s ease,filter .25s ease,box-shadow .18s ease}
+.pvp-unit.UR{border-color:#d89cf6}
+.pvp-unit.SSR{border-color:#f0c25c}
+.pvp-unit.SR{border-color:#9e82d8}
+.pvp-unit.is-acting{transform:scale(1.06) translateY(-3px);box-shadow:0 0 0 2px #ffe9a6,0 10px 18px -6px #000a;z-index:4}
+.pvp-unit.is-hit{animation:pvp-shake .28s ease;box-shadow:0 0 0 2px #ff5a6e}
+.pvp-unit.is-dodge{animation:pvp-dodge .28s ease}
+.pvp-unit.is-dead{opacity:.35;filter:grayscale(1)}
+
+.pvp-unit-art{position:relative;width:100%;aspect-ratio:84/44;border-radius:9px 9px 0 0;overflow:hidden;background:#161025}
+.pvp-unit-art canvas{width:100%;height:100%;display:block;image-rendering:pixelated}
+.pvp-unit-tag{position:absolute;top:2px;left:2px;font-size:8.5px;font-weight:900;padding:1px 4px;border-radius:4px;background:#140f24cc;color:#ffe9a6}
+.pvp-unit-role{position:absolute;bottom:2px;right:2px;font-size:8.5px;font-weight:750;padding:1px 4px;border-radius:4px;background:#140f24cc;color:#cbd5e1}
+.pvp-unit-name{font-size:10.5px;font-weight:800;padding:0 4px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pvp-bars{padding:0 5px;display:flex;flex-direction:column;gap:2px}
+.pvp-hp-bar{position:relative;height:11px;border-radius:5px;background:#0e0a19;overflow:hidden}
+.pvp-hp-fill{position:absolute;inset:0 auto 0 0;background:linear-gradient(90deg,#2bb673,#52d68a);transition:width .24s ease}
+.pvp-row.is-enemy .pvp-hp-fill{background:linear-gradient(90deg,#d94858,#f26b7a)}
+.pvp-sh-fill{position:absolute;top:0;bottom:0;right:0;background:#60a5facc;transition:width .24s ease}
+.pvp-hp-num{position:relative;z-index:2;display:block;text-align:center;font-size:8.5px;line-height:11px;font-weight:850;color:#fff;text-shadow:0 1px 2px #000c;font-variant-numeric:tabular-nums}
+.pvp-en-bar{height:3.5px;border-radius:2px;background:#0e0a19;overflow:hidden}
+.pvp-en-fill{display:block;height:100%;background:linear-gradient(90deg,#f59e0b,#fde047);transition:width .22s ease}
+
+.pvp-unit-fx{position:absolute;left:0;right:0;top:-10px;z-index:8;display:flex;justify-content:center;pointer-events:none}
+.pvp-floater{font-size:11.5px;font-weight:900;padding:1px 6px;border-radius:8px;white-space:nowrap;text-shadow:0 1px 3px #000c;animation:pvp-float .58s ease-out forwards}
+.pvp-floater.is-dmg{color:#ff8a96;background:#1b1122d9}
+.pvp-floater.is-crit{color:#fde047;background:#7f1d1de6;font-size:12.5px}
+.pvp-floater.is-heal{color:#6ee7b7;background:#064e3bd9}
+.pvp-floater.is-shield{color:#93c5fd;background:#1e3a8ad9}
+.pvp-floater.is-dodge{color:#e2e8f0;background:#334155d9}
+.pvp-floater.is-wish{color:#fef08a;background:#78350fe6}
+
+@keyframes pvp-shake{20%{transform:translateX(-4px)}50%{transform:translateX(4px)}80%{transform:translateX(-2px)}}
+@keyframes pvp-dodge{40%{transform:translateX(7px) rotate(3deg);opacity:.85}}
+@keyframes pvp-float{0%{opacity:0;transform:translateY(6px) scale(.85)}25%{opacity:1;transform:translateY(-4px) scale(1.05)}100%{opacity:0;transform:translateY(-18px) scale(.96)}}
+
+/* Battle log & summary */
+.pvp-log-box{padding:8px 10px;border-radius:12px;background:#fdfbf6;border:1px solid #e6dcc8;display:flex;flex-direction:column;gap:4px;min-height:64px}
+.pvp-log-line{font-size:11.5px;color:var(--dim);line-height:1.35}
+.pvp-log-line:first-child{color:var(--ink);font-weight:750}
+.pvp-log-line.is-wish{color:#9a5b0c;font-weight:800}
+.pvp-log-line.is-skill{color:#553594;font-weight:750}
+
+.pvp-result-card{padding:14px;border-radius:16px;background:linear-gradient(180deg,#fdfbf6,#f3ece0);border:1.5px solid #dfc48a;display:flex;flex-direction:column;gap:10px;box-shadow:0 12px 24px -14px #1c163099}
+.pvp-result-card.is-win{border-color:#e5b246;background:linear-gradient(180deg,#fffdf4,#f8ecd0)}
+.pvp-result-card.is-loss{border-color:#d49ea6}
+.pvp-result-head{display:flex;align-items:center;gap:12px}
+.pvp-result-badge{padding:7px 14px;border-radius:12px;font-size:17px;font-weight:900;letter-spacing:.12em;color:#fff}
+.pvp-result-card.is-win .pvp-result-badge{background:linear-gradient(135deg,#d99a26,#a86c0d);color:#fff8dc}
+.pvp-result-card.is-loss .pvp-result-badge{background:linear-gradient(135deg,#9b3443,#6b1e29)}
+.pvp-result-card.is-draw .pvp-result-badge{background:#475569}
+.pvp-result-meta{display:flex;flex-direction:column;gap:2px}
+.pvp-result-meta b{font-size:14px;color:var(--ink);font-variant-numeric:tabular-nums}
+.pvp-result-meta span{font-size:11px;color:var(--dim)}
+
+.pvp-mvp-row{display:flex;align-items:center;gap:9px;padding:7px 9px;border-radius:12px;background:#231b3b;color:#ffe9a6}
+.pvp-mvp-pill{font-size:10px;font-weight:900;padding:2px 6px;border-radius:6px;background:#f0c25c;color:#3a2206}
+.pvp-mvp-canvas{width:54px;height:28px;border-radius:6px;image-rendering:pixelated;background:#161025;flex:none}
+.pvp-mvp-info{min-width:0;display:flex;flex-direction:column;gap:1px}
+.pvp-mvp-info b{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pvp-mvp-info span{font-size:10.5px;color:#f3ead6cc}
+
+.pvp-dmg-list{display:flex;flex-direction:column;gap:4px}
+.pvp-dmg-row{display:grid;grid-template-columns:86px minmax(0,1fr) 72px;align-items:center;gap:6px;font-size:10.5px;font-variant-numeric:tabular-nums}
+.pvp-dmg-name{color:var(--ink);font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pvp-dmg-track{height:6px;border-radius:3px;background:#221b2514;overflow:hidden}
+.pvp-dmg-track i{display:block;height:100%;border-radius:3px;background:#3d8b6b}
+.pvp-dmg-row.side-B .pvp-dmg-track i{background:#c64d5d}
+.pvp-dmg-val{text-align:right;color:var(--dim);font-weight:700}
+.pvp-result-actions{display:flex;justify-content:flex-end;gap:7px;flex-wrap:wrap}
+

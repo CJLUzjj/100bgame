@@ -15,11 +15,19 @@ import {
   handlePackPrepare,
   handlePackSelect,
   handlePlayerSync,
+  handlePvpSave,
   handleSettingsGuide,
   handleSettingsSound,
   handleTrophyBump,
   handleTrophyUnlock,
 } from './handlers/player.js';
+import {
+  handlePvpDefenseSave,
+  handlePvpMatch,
+  handlePvpOpponent,
+  handlePvpReport,
+  handlePvpState,
+} from './handlers/pvp.js';
 import { handlePing } from './handlers/session.js';
 import {
   handleSocialFriendRemove,
@@ -34,6 +42,7 @@ import {
 import { createLogger } from './logger.js';
 import { PlayerStore } from './player/playerStore.js';
 import { parseClientEnvelope } from './protocol.js';
+import { PvpStore } from './pvp/pvpStore.js';
 import { Router, type ServerContext } from './router.js';
 import { CloseCode, SessionManager } from './session.js';
 import { SocialStore } from './social/socialStore.js';
@@ -50,6 +59,7 @@ async function main(): Promise<void> {
   const accountStore = new AccountStore(mongo);
   const playerStore = new PlayerStore(mongo);
   const socialStore = new SocialStore(mongo, playerStore);
+  const pvpStore = new PvpStore(mongo, playerStore);
 
   const ctx: ServerContext = {
     config,
@@ -57,6 +67,7 @@ async function main(): Promise<void> {
     accounts: new AccountService(accountStore),
     players: playerStore,
     social: socialStore,
+    pvp: pvpStore,
   };
 
   const router = new Router(ctx, {
@@ -78,6 +89,7 @@ async function main(): Promise<void> {
     'trophy.bump': { requireAuth: true, checkRev: true, handler: handleTrophyBump },
     'settings.guide': { requireAuth: true, checkRev: true, handler: handleSettingsGuide },
     'settings.sound': { requireAuth: true, checkRev: true, handler: handleSettingsSound },
+    'pvp.save': { requireAuth: true, checkRev: true, handler: handlePvpSave },
     'social.list': { requireAuth: true, handler: handleSocialList },
     'social.recommend': { requireAuth: true, handler: handleSocialRecommend },
     'social.search': { requireAuth: true, handler: handleSocialSearch },
@@ -85,6 +97,11 @@ async function main(): Promise<void> {
     'social.request.respond': { requireAuth: true, handler: handleSocialRequestRespond },
     'social.friend.remove': { requireAuth: true, handler: handleSocialFriendRemove },
     'social.showcase': { requireAuth: true, handler: handleSocialShowcase },
+    'pvp.state': { requireAuth: true, handler: handlePvpState },
+    'pvp.defense.save': { requireAuth: true, handler: handlePvpDefenseSave },
+    'pvp.match': { requireAuth: true, handler: handlePvpMatch },
+    'pvp.opponent': { requireAuth: true, handler: handlePvpOpponent },
+    'pvp.report': { requireAuth: true, handler: handlePvpReport },
   });
 
   // HTTP 服务：提供健康检查，并承载 WebSocket 升级

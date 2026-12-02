@@ -8,6 +8,9 @@ import type {
   PendingPackState,
   PersonSnapshot,
   PityCounter,
+  PvpRecord,
+  PvpSaveState,
+  PvpSlotCard,
   SaveData,
   ShelfCategory,
   TrophySaveState,
@@ -99,6 +102,19 @@ export function setOnlineMutationHandler(
   onlineMutationHandler = handler;
 }
 
+export function freshPvpState(): PvpSaveState {
+  return {
+    rating: 1000,
+    wins: 0,
+    losses: 0,
+    streak: 0,
+    bestRating: 1000,
+    attackLineup: [],
+    defenseLineup: [],
+    history: [],
+  };
+}
+
 export function freshSave(): SaveData {
   return {
     keys: [],
@@ -126,6 +142,7 @@ export function freshSave(): SaveData {
     trophy: null,
     level: { lv: 1, charge: 0, tints: [] },
     parked: {},
+    pvp: freshPvpState(),
   };
 }
 
@@ -299,6 +316,71 @@ export function parseSaveData(input: unknown): SaveData {
         pending = null;
       }
     }
+    const parseLineup = (arr: unknown, requireOwned: boolean): PvpSlotCard[] => {
+      if (!Array.isArray(arr)) return [];
+      const usedSlots = new Set<number>();
+      const out: PvpSlotCard[] = [];
+      for (const item of arr) {
+        if (!item || typeof item !== 'object') continue;
+        const c = item as Record<string, unknown>;
+        if (!validKey(c.key)) continue;
+        if (requireOwned && !present.has(c.key)) continue;
+        const slot = typeof c.slot === 'number' && Number.isInteger(c.slot) && c.slot >= 0 && c.slot < 5 ? c.slot : -1;
+        if (slot < 0 || usedSlots.has(slot)) continue;
+        usedSlots.add(slot);
+        out.push({
+          key: c.key,
+          slot,
+          ...(typeof c.wishId === 'number' && Number.isInteger(c.wishId) && c.wishId > 0 ? { wishId: c.wishId } : {}),
+          ...(typeof c.nameOverride === 'string' && c.nameOverride.trim()
+            ? { nameOverride: c.nameOverride.slice(0, 20) }
+            : {}),
+        });
+      }
+      return out.sort((a, b) => a.slot - b.slot);
+    };
+    const rp = raw.pvp && typeof raw.pvp === 'object' ? (raw.pvp as Record<string, unknown>) : null;
+    const pvpRating =
+      rp && typeof rp.rating === 'number' && Number.isSafeInteger(rp.rating) && rp.rating >= 0 && rp.rating <= 99999
+        ? rp.rating
+        : 1000;
+    const pvpHistory: PvpRecord[] =
+      rp && Array.isArray(rp.history)
+        ? (rp.history as unknown[])
+            .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
+            .slice(0, 30)
+            .map((h) => ({
+              id: typeof h.id === 'string' ? h.id.slice(0, 48) : String(Date.now()),
+              at: typeof h.at === 'number' && Number.isFinite(h.at) ? h.at : Date.now(),
+              seed: typeof h.seed === 'number' && Number.isSafeInteger(h.seed) ? h.seed : 1,
+              opponentUid: typeof h.opponentUid === 'number' && Number.isSafeInteger(h.opponentUid) ? h.opponentUid : 0,
+              opponentName: typeof h.opponentName === 'string' ? h.opponentName.slice(0, 32) : '旅人',
+              opponentRating:
+                typeof h.opponentRating === 'number' && Number.isSafeInteger(h.opponentRating) ? h.opponentRating : 1000,
+              myLineup: parseLineup(h.myLineup, false),
+              opponentLineup: parseLineup(h.opponentLineup, false),
+              result: h.result === 'win' || h.result === 'loss' || h.result === 'draw' ? h.result : 'draw',
+              ratingDelta: typeof h.ratingDelta === 'number' && Number.isSafeInteger(h.ratingDelta) ? h.ratingDelta : 0,
+              ratingAfter:
+                typeof h.ratingAfter === 'number' && Number.isSafeInteger(h.ratingAfter) ? h.ratingAfter : pvpRating,
+              rounds: typeof h.rounds === 'number' && Number.isSafeInteger(h.rounds) ? h.rounds : 1,
+              ...(h.direction === 'attack' || h.direction === 'defense' ? { direction: h.direction } : {}),
+              ...(h.isFriendMatch === true ? { isFriendMatch: true } : {}),
+            }))
+        : [];
+    const pvp: PvpSaveState = {
+      rating: pvpRating,
+      wins: rp && typeof rp.wins === 'number' && Number.isSafeInteger(rp.wins) && rp.wins >= 0 ? rp.wins : 0,
+      losses: rp && typeof rp.losses === 'number' && Number.isSafeInteger(rp.losses) && rp.losses >= 0 ? rp.losses : 0,
+      streak: rp && typeof rp.streak === 'number' && Number.isSafeInteger(rp.streak) && rp.streak >= 0 ? rp.streak : 0,
+      bestRating:
+        rp && typeof rp.bestRating === 'number' && Number.isSafeInteger(rp.bestRating) && rp.bestRating >= pvpRating
+          ? rp.bestRating
+          : pvpRating,
+      attackLineup: rp ? parseLineup(rp.attackLineup, true) : [],
+      defenseLineup: rp ? parseLineup(rp.defenseLineup, true) : [],
+      history: pvpHistory,
+    };
     return {
       keys,
       favorites,
@@ -325,6 +407,7 @@ export function parseSaveData(input: unknown): SaveData {
       pity: readPity(raw.pity, 0.8, keys),
       pitySR: readPity(raw.pitySR, 0.5, keys),
       urPity,
+      pvp,
     };
   } catch {
     return fresh;

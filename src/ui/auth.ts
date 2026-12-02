@@ -352,6 +352,19 @@ export function bootAuth(loader: GameLoaderController): void {
         onWorldBroadcast: (fn) => client.on('world.broadcast', fn),
         onSocialEvent: (fn) => client.on('social.event', fn),
       });
+      readyBridge.attachPvpTransport({
+        isOnline: () => readyBridge.getPlayMode() === 'online' && client.state === 'open' && !!client.player,
+        getMe: () =>
+          client.player
+            ? { uid: client.player.uid, name: client.player.name, username: client.username }
+            : null,
+        openLoginGate: () => showGate('login'),
+        getPvpState: () => client.getPvpState(),
+        savePvpDefense: (lineup, totalCost) => client.savePvpDefense(lineup, totalCost),
+        matchPvpOpponents: (excludeUids) => client.matchPvpOpponents(excludeUids),
+        getPvpOpponent: (uid) => client.getPvpOpponent(uid),
+        reportPvpBattle: (payload) => client.reportPvpBattle(payload),
+      });
     }
     return readyBridge;
   }

@@ -11,6 +11,11 @@ import type {
   PlayerDTO,
   PlayerShowcaseDTO,
   PlayerSummaryDTO,
+  PvpOpponentDTO,
+  PvpProfileDTO,
+  PvpReportResultPayload,
+  PvpSlotCardDTO,
+  PvpStatePayload,
   ServerEnvelope,
   ServerMessageType,
   ServerPayloadMap,
@@ -273,6 +278,51 @@ export class GameClient {
   async getPlayerShowcase(uid: number): Promise<PlayerShowcaseDTO> {
     const res = await this.request('social.showcase', { uid });
     if (res.type !== 'social.showcase.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 拉取竞技场档案、排行榜与近期攻防战报 */
+  async getPvpState(): Promise<PvpStatePayload> {
+    const res = await this.request('pvp.state', {});
+    if (res.type !== 'pvp.state.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 发布或更新异步防守阵容 */
+  async savePvpDefense(defenseLineup: PvpSlotCardDTO[], totalCost: number): Promise<PvpProfileDTO> {
+    const res = await this.request('pvp.defense.save', { defenseLineup, totalCost });
+    if (res.type !== 'pvp.defense.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload.profile;
+  }
+
+  /** 匹配同分段异步真人对手 */
+  async matchPvpOpponents(excludeUids: number[] = []): Promise<PvpOpponentDTO[]> {
+    const res = await this.request('pvp.match', { excludeUids });
+    if (res.type !== 'pvp.match.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload.opponents;
+  }
+
+  /** 拉取指定玩家（好友/榜单）的异步防守阵容 */
+  async getPvpOpponent(uid: number): Promise<PvpOpponentDTO | null> {
+    const res = await this.request('pvp.opponent', { uid });
+    if (res.type !== 'pvp.opponent.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload.opponent;
+  }
+
+  /** 客户端权威上报异步对战结果 */
+  async reportPvpBattle(payload: ClientPayloadMap['pvp.report']): Promise<PvpReportResultPayload> {
+    const res = await this.request('pvp.report', payload);
+    if (res.type !== 'pvp.report.ok') {
       throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
     }
     return res.payload;

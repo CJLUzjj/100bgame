@@ -26,6 +26,7 @@ export interface SocialControllerDeps {
     source: 'social' | 'broadcast',
     pastOwner?: string,
   ) => void;
+  onChallengeFriend?: (uid: number, name: string) => void;
   sfx: (name: 'nav' | 'tick' | 'flip') => void;
   nameOf: (p: PersonSnapshot) => string;
 }
@@ -76,6 +77,7 @@ const EN_MAP: Record<string, string> = {
   我的好友: 'Friends',
   '还没有好友，试试通过 UID 或下方推荐添加吧': 'No friends yet — add one by UID or from recommendations.',
   参观展柜: 'Showcase',
+  切磋: 'Duel',
   删除: 'Remove',
   确认删除: 'Confirm?',
   全服欧皇播报: 'World UR Broadcasts',
@@ -155,7 +157,7 @@ function sortFriends(list: PlayerSummaryDTO[]): PlayerSummaryDTO[] {
 }
 
 export function createSocialController(deps: SocialControllerDeps): SocialController {
-  const { container, banner, onBadgeChange, onPreviewCard, sfx, nameOf } = deps;
+  const { container, banner, onBadgeChange, onPreviewCard, onChallengeFriend, sfx, nameOf } = deps;
 
   let transport: SocialTransport | null = null;
   let unsubs: Array<() => void> = [];
@@ -646,7 +648,10 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
               `<div class="social-item-sub">UID ${f.uid} · Lv.${f.lv} · ${number(f.totalCards)} ${esc(t('图鉴'))}</div>` +
               `</div>` +
               `<div class="social-item-actions">` +
-              `<button type="button" class="social-mini-btn is-primary" data-social-action="showcase" data-uid="${f.uid}">${esc(t('参观展柜'))}</button>` +
+              (onChallengeFriend
+                ? `<button type="button" class="social-mini-btn is-primary" data-social-action="duel" data-uid="${f.uid}" data-name="${esc(f.name)}">${esc(t('切磋'))}</button>`
+                : '') +
+              `<button type="button" class="social-mini-btn is-ghost" data-social-action="showcase" data-uid="${f.uid}">${esc(t('参观展柜'))}</button>` +
               `<button type="button" class="social-mini-btn ${confirming ? 'is-danger' : 'is-ghost'}" data-social-action="remove" data-uid="${f.uid}">${esc(t(confirming ? '确认删除' : '删除'))}</button>` +
               `</div>` +
               `</div>`
@@ -799,6 +804,10 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
       sfx('nav');
       confirmRemoveUid = null;
       void openShowcase(uid);
+    } else if (action === 'duel' && uid > 0) {
+      sfx('nav');
+      confirmRemoveUid = null;
+      onChallengeFriend?.(uid, actionBtn.dataset.name ?? `UID ${uid}`);
     } else if (action === 'close-showcase') {
       sfx('nav');
       showcaseUid = null;

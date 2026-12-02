@@ -29,6 +29,12 @@ export interface FriendshipDoc {
   createdAt: number;
 }
 
+import type { PvpBattleLogDTO, PvpProfileDTO } from '../protocol.js';
+
+export interface ArenaProfileDoc extends PvpProfileDTO {}
+
+export interface ArenaBattleDoc extends PvpBattleLogDTO {}
+
 const UID_COUNTER_ID = 'player_uid';
 
 /**
@@ -38,6 +44,8 @@ const UID_COUNTER_ID = 'player_uid';
  * - `players`:         玩家档案与游戏存档表（以 `uid` 为唯一主键索引）
  * - `friend_requests`: 好友申请表
  * - `friendships`:     双向好友关系表（uidA < uidB 唯一索引）
+ * - `arena_profiles`:  异步 PvP 竞技场防守阵容与积分表（uid 唯一索引，rating 降序索引）
+ * - `arena_battles`:   异步 PvP 对战记录与回放种子表
  */
 export class MongoDatabase {
   readonly client: MongoClient;
@@ -78,6 +86,14 @@ export class MongoDatabase {
     return this.db.collection<FriendshipDoc>('friendships');
   }
 
+  get arenaProfiles(): Collection<ArenaProfileDoc> {
+    return this.db.collection<ArenaProfileDoc>('arena_profiles');
+  }
+
+  get arenaBattles(): Collection<ArenaBattleDoc> {
+    return this.db.collection<ArenaBattleDoc>('arena_battles');
+  }
+
   async connect(): Promise<void> {
     await this.client.connect();
     this.database = this.client.db(this.dbName);
@@ -92,6 +108,10 @@ export class MongoDatabase {
       this.friendships.createIndex({ uidA: 1, uidB: 1 }, { unique: true }),
       this.friendships.createIndex({ uidA: 1 }),
       this.friendships.createIndex({ uidB: 1 }),
+      this.arenaProfiles.createIndex({ uid: 1 }, { unique: true }),
+      this.arenaProfiles.createIndex({ rating: -1, updatedAt: -1 }),
+      this.arenaBattles.createIndex({ attackerUid: 1, at: -1 }),
+      this.arenaBattles.createIndex({ defenderUid: 1, at: -1 }),
     ]);
 
     // 初始化自增 UID 计数器（仅首次不存在时写入起始值 uidStart - 1，重启不会重置）

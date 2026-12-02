@@ -637,3 +637,23 @@ export const handleSettingsSound: Handler<'settings.sound'> = (_ctx, session, pa
   });
   ack(session, player, 'settings.sound', reqId);
 };
+
+/** 13. 异步 PvP 存档增量同步 */
+export const handlePvpSave: Handler<'pvp.save'> = (_ctx, session, payload, reqId) => {
+  const player = requirePlayer(session, reqId);
+  if (!player) return;
+  if (!isPlainObject(payload.pvp)) {
+    session.sendError('INVALID_INPUT', 'invalid pvp save payload', reqId);
+    return;
+  }
+  for (const k of Object.keys(payload.pvp)) {
+    if (!isSafeKey(k)) {
+      session.sendError('INVALID_INPUT', 'unsafe key in pvp save payload', reqId);
+      return;
+    }
+  }
+  player.mutateSave((save) => {
+    save.pvp = payload.pvp;
+  });
+  ack(session, player, 'pvp.save', reqId);
+};

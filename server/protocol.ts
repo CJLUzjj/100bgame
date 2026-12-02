@@ -157,6 +157,81 @@ export type SocialEventPayload =
   | { kind: 'friend_removed'; friendUid: number }
   | { kind: 'presence'; uid: number; online: boolean };
 
+/* ===================== 异步 PvP 自动对战数据结构 ===================== */
+
+export interface PvpSlotCardDTO {
+  key: string;
+  slot: number;
+  wishId?: number;
+  nameOverride?: string;
+}
+
+export interface PvpProfileDTO {
+  uid: number;
+  name: string;
+  lv: number;
+  rating: number;
+  wins: number;
+  losses: number;
+  bestRating: number;
+  defenseLineup: PvpSlotCardDTO[];
+  totalCost: number;
+  updatedAt: number;
+}
+
+export interface PvpOpponentDTO {
+  uid: number;
+  name: string;
+  lv: number;
+  rating: number;
+  wins: number;
+  losses: number;
+  lineup: PvpSlotCardDTO[];
+  totalCost: number;
+}
+
+export interface PvpBattleLogDTO {
+  id: string;
+  at: number;
+  seed: number;
+  attackerUid: number;
+  attackerName: string;
+  defenderUid: number;
+  defenderName: string;
+  attackerLineup: PvpSlotCardDTO[];
+  defenderLineup: PvpSlotCardDTO[];
+  result: 'win' | 'loss' | 'draw'; // 从攻击方视角
+  attackerDelta: number;
+  defenderDelta: number;
+  attackerRatingAfter: number;
+  defenderRatingAfter: number;
+  rounds: number;
+  isFriendMatch: boolean;
+}
+
+export interface PvpLeaderboardEntryDTO {
+  rank: number;
+  uid: number;
+  name: string;
+  lv: number;
+  rating: number;
+  wins: number;
+  losses: number;
+  totalCost: number;
+  lineupCount: number;
+}
+
+export interface PvpStatePayload {
+  profile: PvpProfileDTO;
+  leaderboard: PvpLeaderboardEntryDTO[];
+  history: PvpBattleLogDTO[];
+}
+
+export interface PvpReportResultPayload {
+  log: PvpBattleLogDTO;
+  profile: PvpProfileDTO;
+}
+
 /* ===================== Client -> Server 请求负载 ===================== */
 
 export interface ClientPayloadMap {
@@ -304,6 +379,41 @@ export interface ClientPayloadMap {
   };
   /** 换一批推荐好友（最多 10 名在线随机玩家，不足从玩家表补齐） */
   'social.recommend': Record<string, never>;
+
+  /* ---------- 异步 PvP 自动对战 RPC（客户端权威结算 + 服务端异步数据托管） ---------- */
+
+  /** 增量同步本地 PvP 存档字段（进攻阵容、防守阵容、本地战绩） */
+  'pvp.save': {
+    pvp: Record<string, unknown>;
+  };
+  /** 拉取我的竞技场档案、排行榜 Top 20 与近期攻防战报 */
+  'pvp.state': Record<string, never>;
+  /** 发布或更新异步防守阵容到竞技场池 */
+  'pvp.defense.save': {
+    defenseLineup: PvpSlotCardDTO[];
+    totalCost: number;
+  };
+  /** 匹配同分段异步真人对手（最多返回 3 名） */
+  'pvp.match': {
+    excludeUids?: number[];
+  };
+  /** 拉取指定玩家（好友或榜单玩家）的异步防守阵容（若未设置防守阵则自动从收藏/图鉴快照组装） */
+  'pvp.opponent': {
+    uid: number;
+  };
+  /** 上报客户端权威的异步对战结算结果，更新积分并写入双方战报日志 */
+  'pvp.report': {
+    opponentUid: number; // 0 表示系统旅人/AI
+    opponentName: string;
+    opponentRating: number;
+    seed: number;
+    myLineup: PvpSlotCardDTO[];
+    opponentLineup: PvpSlotCardDTO[];
+    result: 'win' | 'loss' | 'draw';
+    attackerDelta: number;
+    rounds: number;
+    isFriendMatch?: boolean;
+  };
 }
 
 export type ClientMessageType = keyof ClientPayloadMap;
@@ -320,7 +430,8 @@ export type IncrementalRpcType =
   | 'trophy.unlock'
   | 'trophy.bump'
   | 'settings.guide'
-  | 'settings.sound';
+  | 'settings.sound'
+  | 'pvp.save';
 
 export type IncrementalMutation = {
   [K in IncrementalRpcType]: {
@@ -409,6 +520,22 @@ export interface ServerPayloadMap {
   'world.broadcast': WorldBroadcastPayload;
   /** 好友实时事件推送：新申请 / 通过 / 移除 / 上下线（无 reqId） */
   'social.event': SocialEventPayload;
+  /** 异步 PvP 竞技场档案与榜单返回 */
+  'pvp.state.ok': PvpStatePayload;
+  /** 发布防守阵容成功 */
+  'pvp.defense.ok': {
+    profile: PvpProfileDTO;
+  };
+  /** 异步匹配对手列表返回 */
+  'pvp.match.ok': {
+    opponents: PvpOpponentDTO[];
+  };
+  /** 指定玩家异步对手快照返回 */
+  'pvp.opponent.ok': {
+    opponent: PvpOpponentDTO | null;
+  };
+  /** 战斗结果上报成功 */
+  'pvp.report.ok': PvpReportResultPayload;
   /** 统一错误响应 */
   error: {
     code: ErrorCode;
@@ -453,7 +580,7 @@ export function parseClientEnvelope(raw: string): ClientEnvelope | null {
       ...(obj.reqId !== undefined ? { reqId: obj.reqId } : {}),
       ...(obj.baseRev !== undefined ? { baseRev: obj.baseRev } : {}),
       payload: payload as never,
-    };
+    } as ClientEnvelope;
   } catch {
     return null;
   }

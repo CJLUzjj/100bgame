@@ -243,6 +243,41 @@ export interface TrophySaveState {
   day: string;
 }
 
+export interface PvpSlotCard {
+  key: string;
+  slot: number; // 0-1 前排, 2-4 后排
+  wishId?: number;
+  nameOverride?: string;
+}
+
+export interface PvpRecord {
+  id: string;
+  at: number;
+  seed: number;
+  opponentUid: number; // 0 表示系统旅人/AI
+  opponentName: string;
+  opponentRating: number;
+  myLineup: PvpSlotCard[];
+  opponentLineup: PvpSlotCard[];
+  result: 'win' | 'loss' | 'draw';
+  ratingDelta: number;
+  ratingAfter: number;
+  rounds: number;
+  direction?: 'attack' | 'defense';
+  isFriendMatch?: boolean;
+}
+
+export interface PvpSaveState {
+  rating: number;
+  wins: number;
+  losses: number;
+  streak: number;
+  bestRating: number;
+  attackLineup: PvpSlotCard[];
+  defenseLineup: PvpSlotCard[];
+  history: PvpRecord[];
+}
+
 export interface SaveData {
   keys: string[];
   favorites: string[];
@@ -269,6 +304,7 @@ export interface SaveData {
   pity: PityCounter;
   pitySR: PityCounter;
   urPity: number;
+  pvp: PvpSaveState;
 }
 
 export interface TrophyComputedStats {
@@ -346,5 +382,5 @@ export interface I18nPack {
   post?: (text: string) => string;
 }
 
-export type ScreenId = 'home' | 'result' | 'binder' | 'market' | 'trophy' | 'social';
+export type ScreenId = 'home' | 'result' | 'binder' | 'market' | 'trophy' | 'social' | 'arena';
 export type ScreenName = ScreenId;

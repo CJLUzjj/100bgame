@@ -1,0 +1,126 @@
+import type { PvpSlotCardDTO } from '../protocol.js';
+import type { Handler } from '../router.js';
+
+function sanitizeLineup(raw: unknown): PvpSlotCardDTO[] | null {
+  if (!Array.isArray(raw) || raw.length > 5) return null;
+  const usedSlots = new Set<number>();
+  const out: PvpSlotCardDTO[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') return null;
+    const c = item as Record<string, unknown>;
+    if (typeof c.key !== 'string' || !/^\d{1,12}:\d{1,4}$/.test(c.key)) return null;
+    if (typeof c.slot !== 'number' || !Number.isInteger(c.slot) || c.slot < 0 || c.slot > 4) return null;
+    if (usedSlots.has(c.slot)) return null;
+    usedSlots.add(c.slot);
+    out.push({
+      key: c.key,
+      slot: c.slot,
+      ...(typeof c.wishId === 'number' && Number.isInteger(c.wishId) && c.wishId > 0 ? { wishId: c.wishId } : {}),
+      ...(typeof c.nameOverride === 'string' && c.nameOverride.trim()
+        ? { nameOverride: c.nameOverride.slice(0, 20) }
+        : {}),
+    });
+  }
+  return out.sort((a, b) => a.slot - b.slot);
+}
+
+/** 拉取我的竞技场档案、排行榜 Top 20 与近期攻防战报 */
+export const handlePvpState: Handler<'pvp.state'> = async (ctx, session, _payload, reqId) => {
+  const player = session.player!;
+  const profile = await ctx.pvp.ensureProfile(player);
+  const [leaderboard, history] = await Promise.all([
+    ctx.pvp.getLeaderboard(20),
+    ctx.pvp.getHistory(player.uid, 20),
+  ]);
+  session.send('pvp.state.ok', { profile, leaderboard, history }, reqId);
+};
+
+/** 发布或更新异步防守阵容 */
+export const handlePvpDefenseSave: Handler<'pvp.defense.save'> = async (ctx, session, payload, reqId) => {
+  const player = session.player!;
+  const defenseLineup = sanitizeLineup(payload.defenseLineup);
+  if (!defenseLineup || defenseLineup.length === 0) {
+    session.sendError('INVALID_INPUT', 'invalid defenseLineup', reqId);
+    return;
+  }
+  const totalCost =
+    typeof payload.totalCost === 'number' && Number.isFinite(payload.totalCost) && payload.totalCost >= 0
+      ? Math.round(payload.totalCost)
+      : 0;
+  const profile = await ctx.pvp.saveDefense(player, defenseLineup, totalCost);
+  session.send('pvp.defense.ok', { profile }, reqId);
+};
+
+/** 匹配同分段异步对手（最多返回 3 名真人，不足由客户端用旅人 AI 补齐） */
+export const handlePvpMatch: Handler<'pvp.match'> = async (ctx, session, payload, reqId) => {
+  const player = session.player!;
+  const profile = await ctx.pvp.ensureProfile(player);
+  const excludeUids = Array.isArray(payload.excludeUids)
+    ? payload.excludeUids.filter((u): u is number => typeof u === 'number' && Number.isSafeInteger(u) && u > 0).slice(0, 30)
+    : [];
+  const opponents = await ctx.pvp.matchOpponents(player.uid, profile.rating, excludeUids, 3);
+  session.send('pvp.match.ok', { opponents }, reqId);
+};
+
+/** 拉取指定玩家（好友/榜单）的异步防守快照 */
+export const handlePvpOpponent: Handler<'pvp.opponent'> = async (ctx, session, payload, reqId) => {
+  const uid = payload.uid;
+  if (typeof uid !== 'number' || !Number.isSafeInteger(uid) || uid <= 0) {
+    session.sendError('INVALID_INPUT', 'invalid uid', reqId);
+    return;
+  }
+  const opponent = await ctx.pvp.getOpponentByUid(uid);
+  session.send('pvp.opponent.ok', { opponent }, reqId);
+};
+
+/** 客户端权威上报战斗结果 */
+export const handlePvpReport: Handler<'pvp.report'> = async (ctx, session, payload, reqId) => {
+  const player = session.player!;
+  const myLineup = sanitizeLineup(payload.myLineup);
+  const opponentLineup = sanitizeLineup(payload.opponentLineup);
+  if (!myLineup || !myLineup.length || !opponentLineup || !opponentLineup.length) {
+    session.sendError('INVALID_INPUT', 'invalid lineups', reqId);
+    return;
+  }
+  if (payload.result !== 'win' && payload.result !== 'loss' && payload.result !== 'draw') {
+    session.sendError('INVALID_INPUT', 'invalid battle result', reqId);
+    return;
+  }
+  const opponentUid =
+    typeof payload.opponentUid === 'number' && Number.isSafeInteger(payload.opponentUid) && payload.opponentUid >= 0
+      ? payload.opponentUid
+      : 0;
+  const opponentName =
+    typeof payload.opponentName === 'string' && payload.opponentName.trim()
+      ? payload.opponentName.slice(0, 32)
+      : '旅人';
+  const opponentRating =
+    typeof payload.opponentRating === 'number' && Number.isSafeInteger(payload.opponentRating)
+      ? payload.opponentRating
+      : 1000;
+  const seed =
+    typeof payload.seed === 'number' && Number.isSafeInteger(payload.seed) ? payload.seed : 1;
+  const attackerDelta =
+    typeof payload.attackerDelta === 'number' && Number.isFinite(payload.attackerDelta)
+      ? Math.round(payload.attackerDelta)
+      : 0;
+  const rounds =
+    typeof payload.rounds === 'number' && Number.isSafeInteger(payload.rounds) && payload.rounds > 0
+      ? payload.rounds
+      : 1;
+
+  const res = await ctx.pvp.recordBattleReport(player, {
+    opponentUid,
+    opponentName,
+    opponentRating,
+    seed,
+    myLineup,
+    opponentLineup,
+    result: payload.result,
+    attackerDelta,
+    rounds,
+    isFriendMatch: payload.isFriendMatch === true,
+  });
+
+  session.send('pvp.report.ok', res, reqId);
+};

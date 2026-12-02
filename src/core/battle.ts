@@ -1,0 +1,1447 @@
+import type { PersonSnapshot, PvpSlotCard } from '../types';
+import {
+  ABILITIES,
+  GIFT_BLOCKS,
+  giftSlotAt,
+  HISTORICAL_ROWS,
+  identityOf,
+  loadPerson,
+  personKey,
+  RARITIES,
+  snapshot,
+} from './generator';
+import { dramaScore, giftId } from './packs';
+import { clamp, randomFor, TOTAL } from './rng';
+import { applyWish } from './wishes';
+
+export const ARENA_BUDGET = 600;
+export const MAX_LINEUP_SLOTS = 5;
+export const FRONT_SLOTS = [0, 1] as const;
+export const BACK_SLOTS = [2, 3, 4] as const;
+export const MAX_BATTLE_ROUNDS = 20;
+export const FATIGUE_START_ROUND = 11;
+export const DEFAULT_RATING = 1000;
+
+export type BattleSide = 'A' | 'B';
+
+export type SkillFamily =
+  | 'martial'
+  | 'strategy'
+  | 'arts'
+  | 'craft'
+  | 'care'
+  | 'trade'
+  | 'tech'
+  | 'grit'
+  | 'ordinary';
+
+export type EraBucket = 'ancient' | 'antiquity' | 'medieval' | 'earlymodern' | 'modern';
+
+export interface SkillMeta {
+  family: SkillFamily;
+  name: string;
+  tagName: string;
+  tier: number; // 0..4
+  badge: string;
+  summary: string;
+}
+
+export interface BattleUnitStats {
+  maxHp: number;
+  atk: number;
+  def: number;
+  spd: number;
+  crit: number; // 0..0.6
+  dodge: number; // 0..0.35
+  regen: number; // HP per own turn
+  initShield: number;
+  fameAura: number; // 0..0.18 team ATK boost
+  aggro: number;
+  cost: number;
+  power: number;
+}
+
+export interface BattleUnitSnapshot {
+  uid: string; // `${side}:${slot}`
+  side: BattleSide;
+  slot: number;
+  front: boolean;
+  card: PvpSlotCard;
+  person: PersonSnapshot;
+  displayName: string;
+  eraBucket: EraBucket;
+  stats: BattleUnitStats;
+  primarySkill: SkillMeta;
+  activeTalents: { name: string; tier: number; family: SkillFamily; early?: boolean }[];
+  hasWishBurst: boolean;
+  isChild: boolean;
+  isElder: boolean;
+  hasEarlyTalent: boolean;
+}
+
+export interface ActiveSynergy {
+  id: string;
+  name: string;
+  level: 1 | 2;
+  count: number;
+  desc: string;
+}
+
+export interface UnitStateSnapshot {
+  uid: string;
+  hp: number;
+  maxHp: number;
+  shield: number;
+  energy: number;
+  alive: boolean;
+  atkBuff: number; // percentage e.g. 0.2
+  atkDebuff: number;
+  undyingUsed: boolean;
+}
+
+export type BattleEventType =
+  | 'start'
+  | 'round'
+  | 'attack'
+  | 'skill'
+  | 'heal'
+  | 'shield'
+  | 'buff'
+  | 'dodge'
+  | 'wish'
+  | 'undying'
+  | 'death'
+  | 'fatigue'
+  | 'elder'
+  | 'end';
+
+export interface BattleEvent {
+  seq: number;
+  round: number;
+  type: BattleEventType;
+  actorUid?: string;
+  targetUid?: string;
+  targetUids?: string[];
+  value?: number;
+  crit?: boolean;
+  skillName?: string;
+  skillFamily?: SkillFamily;
+  text: string;
+  states?: Record<string, UnitStateSnapshot>;
+}
+
+export interface BattleUnitSummary {
+  uid: string;
+  side: BattleSide;
+  slot: number;
+  displayName: string;
+  tier: number;
+  damageDealt: number;
+  healingDone: number;
+  damageTaken: number;
+  kills: number;
+  alive: boolean;
+  hpLeft: number;
+  maxHp: number;
+}
+
+export interface BattleReport {
+  seed: number;
+  winner: BattleSide | 'draw';
+  rounds: number;
+  unitsA: BattleUnitSnapshot[];
+  unitsB: BattleUnitSnapshot[];
+  synergiesA: ActiveSynergy[];
+  synergiesB: ActiveSynergy[];
+  events: BattleEvent[];
+  summaries: BattleUnitSummary[];
+  mvpUid: string | null;
+}
+
+export interface RatingTierInfo {
+  name: string;
+  en: string;
+  min: number;
+  color: string;
+  badge: string;
+}
+
+export const RATING_TIERS: RatingTierInfo[] = [
+  { name: '青铜旅人', en: 'Bronze', min: 0, color: '#a87043', badge: 'I' },
+  { name: '白银纪行', en: 'Silver', min: 1100, color: '#7b8aa1', badge: 'II' },
+  { name: '黄金编年', en: 'Gold', min: 1250, color: '#c88c24', badge: 'III' },
+  { name: '铂金星图', en: 'Platinum', min: 1450, color: '#3b8c9a', badge: 'IV' },
+  { name: '星耀史诗', en: 'Diamond', min: 1700, color: '#7c52c9', badge: 'V' },
+  { name: '百亿传奇', en: 'Legend', min: 2000, color: '#c43e78', badge: 'UR' },
+];
+
+export function ratingTierInfo(rating: number): RatingTierInfo {
+  let matched = RATING_TIERS[0]!;
+  for (const tier of RATING_TIERS) {
+    if (rating >= tier.min) matched = tier;
+  }
+  return matched;
+}
+
+export function calcRatingDelta(
+  myRating: number,
+  oppRating: number,
+  result: 'win' | 'loss' | 'draw',
+  k = 32,
+): number {
+  const expected = 1 / (1 + 10 ** ((oppRating - myRating) / 400));
+  const actual = result === 'win' ? 1 : result === 'draw' ? 0.5 : 0;
+  const raw = Math.round(k * (actual - expected));
+  if (result === 'win') return Math.max(8, raw);
+  if (result === 'loss') return Math.min(-6, raw);
+  return raw;
+}
+
+/** 软上限压缩：0~100 线性，100~189 对数平滑压缩至 100~168，防止绝对数值秒杀 */
+export function softStat(score: number): number {
+  if (score <= 100) return Math.max(0, score);
+  return 100 + 45 * Math.log(1 + (score - 100) / 25);
+}
+
+/** 单卡上阵费用（用于 600 预算帽编队平衡） */
+export function cardCost(person: PersonSnapshot): number {
+  const base = Math.max(20, Math.round(person.score));
+  if (person.age < 72) return Math.max(20, Math.round(base * 0.65));
+  return base;
+}
+
+export function eraBucketOf(birth: number): EraBucket {
+  if (birth < -1000) return 'ancient';
+  if (birth < 500) return 'antiquity';
+  if (birth < 1500) return 'medieval';
+  if (birth < 1900) return 'earlymodern';
+  return 'modern';
+}
+
+export const ERA_BUCKET_LABELS: Record<EraBucket, string> = {
+  ancient: '远古',
+  antiquity: '古代',
+  medieval: '中世纪',
+  earlymodern: '近代',
+  modern: '现代',
+};
+
+const FAMILY_META: Record<SkillFamily, { name: string; badge: string; summary: string }> = {
+  martial: { name: '破阵猛击', badge: '武艺', summary: '高额单体破甲打击' },
+  strategy: { name: '洞察狙杀', badge: '智谋', summary: '锁定弱点并削弱敌攻' },
+  arts: { name: '盛世共鸣', badge: '艺术', summary: '鼓舞全队加攻并充能' },
+  craft: { name: '巧工壁垒', badge: '营造', summary: '为友军构筑厚重护盾' },
+  care: { name: '仁心回春', badge: '照护', summary: '治疗伤势最重的友军' },
+  trade: { name: '合纵夺势', badge: '交涉', summary: '破盾并窃取敌方能量' },
+  tech: { name: '维度打击', badge: '科技', summary: '全体穿透真实伤害' },
+  grit: { name: '不屈意志', badge: '坚韧', summary: '重击自愈并获一次锁血' },
+  ordinary: { name: '凡人微光', badge: '平凡', summary: '全力一击并护体生盾' },
+};
+
+const MARTIAL_RE =
+  /爆发力|武术|拳击|摔跤|弓术|足球|篮球|乒乓球|运动|弹跳|握力|投掷|反应速度|身体协调|游泳|水性|攀登|驾驭|帆船|骑/;
+const STRATEGY_RE =
+  /谋略|预判|逻辑|抽象|数量|心算|算术|几何|天文|历法|实验|研究|记忆|推理|图案|规律|分析|制图|导航|专注|阅读|文献|教学|辨识|观察|搜索|估距|估重|方向|定位|辨路|时间感|好奇|类比|细心|条理/;
+const ARTS_RE =
+  /歌唱|舞蹈|讲故事|绘画|乐器|作曲|诗歌|书法|写作|导演|表演|摄影|音高|音色|和声|节奏|审美|色彩|形状|幽默|感染|创意|想象|情绪|直播|主持|短视频|短片|特效|剪辑|录音|音频|绘画|装饰|平面|刺绣|首饰|口音|词汇|语法|语言/;
+const CRAFT_RE =
+  /营造|锻造|金属|木工|造船|制陶|石器|皮甲|制器|雕刻|编织|缝纫|纺织|纺纱|染色|造纸|装裱|印刷|排版|玻璃|修补|维修|施工|搭建|耕作|灌溉|畜牧|园艺|厨艺|发酵|烘焙|制盐|保存|生火|蒸汽|工业|产品|交互|建模|手稳|手指|手眼|触觉|嗅觉|味觉/;
+const CARE_RE = /照护|护理|草药|愈合|同理心|影像诊断|动物训练/;
+const TRADE_RE = /交易|协商|口才|说服|领导|纠纷|会计|物资|仓储|供应链|管理|质量|运营|合作|新闻|翻译|抄写|调度/;
+const TECH_RE =
+  /编程|软件|芯片|电子|电路|网络|安全|云平台|机器学习|增强现实|无人机|飞行|驾驶|自动|网页|移动|图形|可视化|游戏设计|电子竞技/;
+
+export function classifyAbility(name: string): SkillFamily {
+  if (TECH_RE.test(name)) return 'tech';
+  if (CARE_RE.test(name)) return 'care';
+  if (MARTIAL_RE.test(name)) return 'martial';
+  if (ARTS_RE.test(name)) return 'arts';
+  if (TRADE_RE.test(name)) return 'trade';
+  if (CRAFT_RE.test(name)) return 'craft';
+  if (STRATEGY_RE.test(name)) return 'strategy';
+  return 'grit';
+}
+
+export function resolveSlotPerson(card: PvpSlotCard): PersonSnapshot {
+  const base = loadPerson(card.key);
+  const withWish = card.wishId ? applyWish(base, card.wishId) : base;
+  if (card.nameOverride && !withWish.historical) {
+    return { ...withWish, name: card.nameOverride };
+  }
+  return withWish;
+}
+
+export function buildBattleUnit(
+  card: PvpSlotCard,
+  side: BattleSide,
+  personOverride?: PersonSnapshot,
+): BattleUnitSnapshot {
+  const person = personOverride ?? resolveSlotPerson(card);
+  const [body, intellect, happiness, fame, looks, luck] = person.attributes.map((a) => a.score) as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  const sBody = softStat(body);
+  const sInt = softStat(intellect);
+  const sHappy = softStat(happiness);
+  const sFame = softStat(fame);
+  const sLooks = softStat(looks);
+  const sLuck = softStat(luck);
+
+  const front = card.slot < 2;
+  const maxHp = Math.round(200 + sBody * 4.2 + sHappy * 0.9);
+  const atk = Math.round(42 + sInt * 0.86 + sBody * 0.44);
+  const def = Math.round(10 + sBody * 0.34 + sHappy * 0.18);
+  const spd = Math.round(72 + sLooks * 0.62 + sLuck * 0.26);
+  const crit = clamp(0.06 + (sLuck - 40) * 0.0032, 0.03, 0.52);
+  const dodge = clamp(0.03 + (sLuck - 50) * 0.0018 + (sLooks - 50) * 0.0008, 0.02, 0.28);
+  const regen = Math.round(maxHp * clamp(0.015 + (sHappy - 40) * 0.00055, 0.01, 0.072));
+  const initShield = sLooks >= 65 ? Math.round((sLooks - 55) * 2.1) : 0;
+  const fameAura = clamp((sFame - 60) * 0.0016, 0, 0.18);
+
+  const isChild = person.age < 72;
+  const isElder = person.life !== null && person.life >= 1200;
+  const maxTalents = person.tier >= 4 || person.historical ? 3 : 2;
+  const activeTalents = person.tags
+    .filter((tag) => tag.tier >= 1 && ABILITIES[tag.i])
+    .slice(0, maxTalents)
+    .map((tag) => {
+      const name = ABILITIES[tag.i]!.name;
+      return {
+        name,
+        tier: tag.tier,
+        family: classifyAbility(name),
+        early: tag.early,
+      };
+    });
+
+  const hasEarlyTalent = person.tags.some((t) => t.early);
+  const topTalent = activeTalents[0];
+  const primaryFamily: SkillFamily = topTalent ? topTalent.family : 'ordinary';
+  const meta = FAMILY_META[primaryFamily];
+  const primarySkill: SkillMeta = {
+    family: primaryFamily,
+    name: meta.name,
+    tagName: topTalent ? topTalent.name : '平凡之力',
+    tier: topTalent ? topTalent.tier : 0,
+    badge: meta.badge,
+    summary: meta.summary,
+  };
+
+  // 名气高更容易吸引火力（“树大招风”），幼童在后排自带保护
+  let aggro = (front ? 2.4 : 1.0) + sFame / 130;
+  if (isChild && !front) aggro *= 0.35;
+
+  const cost = cardCost(person);
+  const power = Math.round(
+    maxHp * 0.28 +
+      atk * 2.6 +
+      def * 1.9 +
+      spd * 1.15 +
+      crit * 260 +
+      dodge * 220 +
+      initShield * 0.25 +
+      activeTalents.reduce((s, t) => s + t.tier * 22, 0),
+  );
+
+  const hasWishBurst =
+    !!person.wish &&
+    ((person.remaining !== null && person.remaining <= 24) || dramaScore(person) >= 4);
+
+  return {
+    uid: `${side}:${card.slot}`,
+    side,
+    slot: card.slot,
+    front,
+    card,
+    person,
+    displayName: person.name,
+    eraBucket: eraBucketOf(person.birth),
+    stats: {
+      maxHp,
+      atk,
+      def,
+      spd,
+      crit,
+      dodge,
+      regen,
+      initShield,
+      fameAura,
+      aggro,
+      cost,
+      power,
+    },
+    primarySkill,
+    activeTalents,
+    hasWishBurst,
+    isChild,
+    isElder,
+    hasEarlyTalent,
+  };
+}
+
+export function lineupTotalCost(lineup: PvpSlotCard[]): number {
+  let sum = 0;
+  for (const card of lineup) {
+    try {
+      sum += cardCost(resolveSlotPerson(card));
+    } catch {
+      /* ignore invalid */
+    }
+  }
+  return sum;
+}
+
+export interface TeamMod {
+  hpPct: number;
+  atkPct: number;
+  defPct: number;
+  spdPct: number;
+  critAdd: number;
+  dodgeAdd: number;
+  startEnergy: number;
+  lifesteal: number;
+  thorns: number;
+  armorPen: number;
+  synergies: ActiveSynergy[];
+}
+
+export function computeTeamSynergies(units: BattleUnitSnapshot[]): TeamMod {
+  const mod: TeamMod = {
+    hpPct: 0,
+    atkPct: 0,
+    defPct: 0,
+    spdPct: 0,
+    critAdd: 0,
+    dodgeAdd: 0,
+    startEnergy: 0,
+    lifesteal: 0,
+    thorns: 0,
+    armorPen: 0,
+    synergies: [],
+  };
+  if (!units.length) return mod;
+
+  // 最高名气统御光环
+  const maxAura = Math.max(...units.map((u) => u.stats.fameAura));
+  if (maxAura >= 0.03) {
+    mod.atkPct += maxAura;
+    mod.synergies.push({
+      id: 'fame-aura',
+      name: '名望统御',
+      level: maxAura >= 0.12 ? 2 : 1,
+      count: 1,
+      desc: `全队攻击 +${Math.round(maxAura * 100)}%`,
+    });
+  }
+
+  // 时代统计
+  const eraCounts = new Map<EraBucket, number>();
+  const regionCounts = new Map<string, number>();
+  for (const u of units) {
+    eraCounts.set(u.eraBucket, (eraCounts.get(u.eraBucket) ?? 0) + 1);
+    regionCounts.set(u.person.region, (regionCounts.get(u.person.region) ?? 0) + 1);
+  }
+
+  // 跨时空联盟
+  if (eraCounts.size >= 5) {
+    mod.startEnergy += 40;
+    mod.atkPct += 0.12;
+    mod.hpPct += 0.12;
+    mod.synergies.push({
+      id: 'cross-era-5',
+      name: '纪元交响',
+      level: 2,
+      count: eraCounts.size,
+      desc: '5 时代齐聚：开局 +40 能量，全队攻血 +12%',
+    });
+  } else if (eraCounts.size >= 3) {
+    mod.startEnergy += 22;
+    mod.atkPct += 0.06;
+    mod.synergies.push({
+      id: 'cross-era-3',
+      name: '跨时空队',
+      level: 1,
+      count: eraCounts.size,
+      desc: `${eraCounts.size} 时代协同：开局 +22 能量，攻击 +6%`,
+    });
+  }
+
+  // 单时代羁绊
+  for (const [era, count] of eraCounts) {
+    if (count < 2) continue;
+    const lv: 1 | 2 = count >= 4 ? 2 : 1;
+    if (era === 'ancient') {
+      mod.hpPct += lv === 2 ? 0.24 : 0.12;
+      mod.lifesteal += lv === 2 ? 0.14 : 0.08;
+      mod.synergies.push({
+        id: 'era-ancient',
+        name: `远古血脉 (${count})`,
+        level: lv,
+        count,
+        desc: `生命 +${lv === 2 ? 24 : 12}%，吸血 +${lv === 2 ? 14 : 8}%`,
+      });
+    } else if (era === 'antiquity') {
+      mod.atkPct += lv === 2 ? 0.18 : 0.09;
+      mod.defPct += lv === 2 ? 0.2 : 0.1;
+      mod.synergies.push({
+        id: 'era-antiquity',
+        name: `古典风华 (${count})`,
+        level: lv,
+        count,
+        desc: `攻击 +${lv === 2 ? 18 : 9}%，防御 +${lv === 2 ? 20 : 10}%`,
+      });
+    } else if (era === 'medieval') {
+      mod.defPct += lv === 2 ? 0.28 : 0.14;
+      mod.thorns += lv === 2 ? 0.16 : 0.08;
+      mod.synergies.push({
+        id: 'era-medieval',
+        name: `铁血中世 (${count})`,
+        level: lv,
+        count,
+        desc: `防御 +${lv === 2 ? 28 : 14}%，反伤 ${lv === 2 ? 16 : 8}%`,
+      });
+    } else if (era === 'earlymodern') {
+      mod.atkPct += lv === 2 ? 0.18 : 0.09;
+      mod.armorPen += lv === 2 ? 0.22 : 0.12;
+      mod.synergies.push({
+        id: 'era-earlymodern',
+        name: `启蒙锋芒 (${count})`,
+        level: lv,
+        count,
+        desc: `攻击 +${lv === 2 ? 18 : 9}%，破甲 ${lv === 2 ? 22 : 12}%`,
+      });
+    } else {
+      mod.critAdd += lv === 2 ? 0.16 : 0.08;
+      mod.spdPct += lv === 2 ? 0.18 : 0.09;
+      mod.synergies.push({
+        id: 'era-modern',
+        name: `现代浪潮 (${count})`,
+        level: lv,
+        count,
+        desc: `暴击 +${lv === 2 ? 16 : 8}%，先攻 +${lv === 2 ? 18 : 9}%`,
+      });
+    }
+  }
+
+  // 地域羁绊
+  let topRegion: [string, number] | null = null;
+  for (const entry of regionCounts) {
+    if (!topRegion || entry[1] > topRegion[1]) topRegion = entry;
+  }
+  if (topRegion && topRegion[1] >= 3) {
+    const lv: 1 | 2 = topRegion[1] >= 5 ? 2 : 1;
+    mod.hpPct += lv === 2 ? 0.18 : 0.1;
+    mod.atkPct += lv === 2 ? 0.14 : 0.08;
+    mod.synergies.push({
+      id: `region-${topRegion[0]}`,
+      name: `${topRegion[0]}同乡 (${topRegion[1]})`,
+      level: lv,
+      count: topRegion[1],
+      desc: `全队血攻 +${lv === 2 ? '18%/14%' : '10%/8%'}`,
+    });
+  } else if (regionCounts.size >= 4) {
+    mod.spdPct += 0.12;
+    mod.dodgeAdd += 0.05;
+    mod.synergies.push({
+      id: 'region-global',
+      name: `五洲联军 (${regionCounts.size})`,
+      level: regionCounts.size >= 5 ? 2 : 1,
+      count: regionCounts.size,
+      desc: '全队速度 +12%，闪避 +5%',
+    });
+  }
+
+  // 特殊人生特征
+  if (units.some((u) => u.isChild)) {
+    mod.critAdd += 0.06;
+    mod.synergies.push({
+      id: 'child-luck',
+      name: '童心气运',
+      level: 1,
+      count: units.filter((u) => u.isChild).length,
+      desc: '全队暴击 +6%，后排幼童不易被集火',
+    });
+  }
+  if (units.some((u) => u.isElder)) {
+    mod.synergies.push({
+      id: 'elder-wisdom',
+      name: '岁月沉淀',
+      level: 1,
+      count: units.filter((u) => u.isElder).length,
+      desc: '百岁长者在场，每 3 回合全队攻击 +5%',
+    });
+  }
+
+  return mod;
+}
+
+interface RuntimeUnit {
+  snap: BattleUnitSnapshot;
+  mod: TeamMod;
+  maxHp: number;
+  hp: number;
+  shield: number;
+  atk: number;
+  def: number;
+  spd: number;
+  crit: number;
+  dodge: number;
+  regen: number;
+  energy: number;
+  gauge: number;
+  alive: boolean;
+  atkBuff: number;
+  atkBuffTurns: number;
+  atkDebuff: number;
+  atkDebuffTurns: number;
+  undyingReady: boolean;
+  undyingUsed: boolean;
+  wishUsed: boolean;
+  damageDealt: number;
+  healingDone: number;
+  damageTaken: number;
+  kills: number;
+}
+
+function captureStates(units: RuntimeUnit[]): Record<string, UnitStateSnapshot> {
+  const out: Record<string, UnitStateSnapshot> = {};
+  for (const u of units) {
+    out[u.snap.uid] = {
+      uid: u.snap.uid,
+      hp: Math.max(0, Math.round(u.hp)),
+      maxHp: u.maxHp,
+      shield: Math.max(0, Math.round(u.shield)),
+      energy: Math.min(100, Math.max(0, Math.round(u.energy))),
+      alive: u.alive,
+      atkBuff: u.atkBuff,
+      atkDebuff: u.atkDebuff,
+      undyingUsed: u.undyingUsed,
+    };
+  }
+  return out;
+}
+
+function effectiveAtk(u: RuntimeUnit): number {
+  return Math.max(10, u.atk * (1 + u.atkBuff - u.atkDebuff));
+}
+
+function pickWeightedTarget(enemies: RuntimeUnit[], rng: () => number): RuntimeUnit {
+  const alive = enemies.filter((e) => e.alive);
+  const frontAlive = alive.filter((e) => e.snap.front);
+  // 若前排存活，82% 概率优先攻击前排，18% 穿透至后排（但受仇恨权重调节）
+  const pool = frontAlive.length && rng() < 0.82 ? frontAlive : alive;
+  let total = 0;
+  for (const e of pool) total += Math.max(0.2, e.snap.stats.aggro);
+  let r = rng() * total;
+  for (const e of pool) {
+    r -= Math.max(0.2, e.snap.stats.aggro);
+    if (r <= 0) return e;
+  }
+  return pool[pool.length - 1]!;
+}
+
+/**
+ * 确定性 5v5 异步自动对战模拟器（客户端权威 / 前后端可共享）
+ */
+export function simulateBattle(
+  lineupA: PvpSlotCard[],
+  lineupB: PvpSlotCard[],
+  seed: number,
+  personsA?: PersonSnapshot[],
+  personsB?: PersonSnapshot[],
+): BattleReport {
+  const rng = randomFor(Math.abs(seed) || 1, 0x51a9c3d7);
+
+  const unitsA = lineupA
+    .slice(0, MAX_LINEUP_SLOTS)
+    .sort((a, b) => a.slot - b.slot)
+    .map((card, i) => buildBattleUnit(card, 'A', personsA?.[i]));
+  const unitsB = lineupB
+    .slice(0, MAX_LINEUP_SLOTS)
+    .sort((a, b) => a.slot - b.slot)
+    .map((card, i) => buildBattleUnit(card, 'B', personsB?.[i]));
+
+  const modA = computeTeamSynergies(unitsA);
+  const modB = computeTeamSynergies(unitsB);
+
+  const makeRuntime = (u: BattleUnitSnapshot, mod: TeamMod): RuntimeUnit => {
+    const maxHp = Math.round(u.stats.maxHp * (1 + mod.hpPct));
+    const atk = Math.round(u.stats.atk * (1 + mod.atkPct));
+    const def = Math.round(u.stats.def * (1 + mod.defPct));
+    const spd = Math.round(u.stats.spd * (1 + mod.spdPct));
+    const crit = clamp(u.stats.crit + mod.critAdd, 0.03, 0.65);
+    const dodge = clamp(u.stats.dodge + mod.dodgeAdd, 0.02, 0.35);
+    const startEnergy = clamp(mod.startEnergy + (u.hasEarlyTalent ? 45 : 0), 0, 95);
+    return {
+      snap: u,
+      mod,
+      maxHp,
+      hp: maxHp,
+      shield: u.stats.initShield,
+      atk,
+      def,
+      spd,
+      crit,
+      dodge,
+      regen: u.stats.regen,
+      energy: startEnergy,
+      gauge: 0,
+      alive: true,
+      atkBuff: 0,
+      atkBuffTurns: 0,
+      atkDebuff: 0,
+      atkDebuffTurns: 0,
+      undyingReady: u.primarySkill.family === 'grit' && u.primarySkill.tier >= 2,
+      undyingUsed: false,
+      wishUsed: false,
+      damageDealt: 0,
+      healingDone: 0,
+      damageTaken: 0,
+      kills: 0,
+    };
+  };
+
+  const rtA = unitsA.map((u) => makeRuntime(u, modA));
+  const rtB = unitsB.map((u) => makeRuntime(u, modB));
+  const all = [...rtA, ...rtB];
+
+  // 把羁绊加成后的最终 maxHp/atk 写回初始快照用于 UI 展示
+  for (const rt of all) {
+    rt.snap = {
+      ...rt.snap,
+      stats: {
+        ...rt.snap.stats,
+        maxHp: rt.maxHp,
+        atk: rt.atk,
+        def: rt.def,
+        spd: rt.spd,
+        crit: rt.crit,
+        dodge: rt.dodge,
+      },
+    };
+  }
+
+  const events: BattleEvent[] = [];
+  let seq = 0;
+  let round = 1;
+
+  const pushEvent = (ev: Omit<BattleEvent, 'seq' | 'states'>) => {
+    events.push({ ...ev, seq: ++seq, states: captureStates(all) });
+  };
+
+  const alliesOf = (side: BattleSide) => (side === 'A' ? rtA : rtB);
+  const enemiesOf = (side: BattleSide) => (side === 'A' ? rtB : rtA);
+  const aliveCount = (list: RuntimeUnit[]) => list.filter((u) => u.alive).length;
+
+  pushEvent({
+    round: 1,
+    type: 'start',
+    text: `对决开始！我方 ${rtA.length} 人 vs 对手 ${rtB.length} 人`,
+  });
+
+  const applyDamage = (
+    attacker: RuntimeUnit | null,
+    target: RuntimeUnit,
+    rawDmg: number,
+    opts: {
+      ignoreDefRatio?: number;
+      canDodge?: boolean;
+      canCrit?: boolean;
+      skillName?: string;
+      skillFamily?: SkillFamily;
+      isFatigue?: boolean;
+    } = {},
+  ): { dealt: number; dodged: boolean; crit: boolean } => {
+    if (!target.alive) return { dealt: 0, dodged: false, crit: false };
+
+    if (opts.canDodge && rng() < target.dodge) {
+      pushEvent({
+        round,
+        type: 'dodge',
+        actorUid: attacker?.snap.uid,
+        targetUid: target.snap.uid,
+        text: `${target.snap.displayName} 灵巧闪避了 ${attacker?.snap.displayName ?? ''} 的攻击！`,
+      });
+      return { dealt: 0, dodged: true, crit: false };
+    }
+
+    let crit = false;
+    let dmg = rawDmg;
+    if (attacker && opts.canCrit && rng() < attacker.crit) {
+      crit = true;
+      // 幸福提供抗暴韧性，略微削弱暴击倍率
+      const happySoft = softStat(target.snap.person.attributes[2]!.score);
+      const critMult = clamp(1.62 - (happySoft - 50) * 0.0022, 1.32, 1.68);
+      dmg *= critMult;
+    }
+
+    if (!opts.isFatigue) {
+      const pen = clamp((attacker?.mod.armorPen ?? 0) + (opts.ignoreDefRatio ?? 0), 0, 0.85);
+      const effDef = target.def * (1 - pen);
+      dmg *= 100 / (100 + effDef);
+      if (round >= FATIGUE_START_ROUND) {
+        dmg *= 1 + (round - FATIGUE_START_ROUND + 1) * 0.18;
+      }
+      dmg *= 0.94 + rng() * 0.12;
+    }
+
+    const totalDmg = Math.max(1, Math.round(dmg));
+    let remainingDmg = totalDmg;
+    if (target.shield > 0 && !opts.isFatigue) {
+      const absorbed = Math.min(target.shield, remainingDmg);
+      target.shield -= absorbed;
+      remainingDmg -= absorbed;
+    }
+
+    const prevHp = target.hp;
+    target.hp = Math.max(0, target.hp - remainingDmg);
+    target.damageTaken += totalDmg;
+    if (attacker) {
+      attacker.damageDealt += totalDmg;
+      if (attacker.mod.lifesteal > 0 && remainingDmg > 0) {
+        const ls = Math.max(1, Math.round(remainingDmg * attacker.mod.lifesteal));
+        attacker.hp = Math.min(attacker.maxHp, attacker.hp + ls);
+        attacker.healingDone += ls;
+      }
+    }
+    if (!opts.isFatigue) {
+      target.energy = Math.min(100, target.energy + 20);
+    }
+
+    // 锁血检查
+    let triggeredUndying = false;
+    if (target.hp <= 0 && target.undyingReady && !target.undyingUsed && !opts.isFatigue) {
+      target.hp = 1;
+      target.undyingReady = false;
+      target.undyingUsed = true;
+      triggeredUndying = true;
+    }
+
+    if (!opts.isFatigue) {
+      pushEvent({
+        round,
+        type: opts.skillName ? 'skill' : 'attack',
+        actorUid: attacker?.snap.uid,
+        targetUid: target.snap.uid,
+        value: totalDmg,
+        crit,
+        skillName: opts.skillName,
+        skillFamily: opts.skillFamily,
+        text: opts.skillName
+          ? `${attacker?.snap.displayName} 施放【${opts.skillName}】对 ${target.snap.displayName} 造成 ${totalDmg}${crit ? ' 暴击' : ''} 伤害`
+          : `${attacker?.snap.displayName} 攻击 ${target.snap.displayName}，造成 ${totalDmg}${crit ? ' 暴击' : ''} 伤害`,
+      });
+    }
+
+    if (triggeredUndying) {
+      pushEvent({
+        round,
+        type: 'undying',
+        actorUid: target.snap.uid,
+        targetUid: target.snap.uid,
+        value: 1,
+        text: `${target.snap.displayName} 触发【不屈意志】，咬牙保留 1 点生命！`,
+      });
+    }
+
+    // 反伤
+    if (attacker && attacker.alive && target.mod.thorns > 0 && !opts.isFatigue && remainingDmg > 0) {
+      const thornDmg = Math.max(1, Math.round(remainingDmg * target.mod.thorns));
+      attacker.hp = Math.max(1, attacker.hp - thornDmg);
+      target.damageDealt += thornDmg;
+    }
+
+    // 阵亡与“未竟心愿”亡语
+    if (target.hp <= 0 && prevHp > 0) {
+      target.alive = false;
+      if (attacker) attacker.kills += 1;
+      pushEvent({
+        round,
+        type: 'death',
+        actorUid: attacker?.snap.uid,
+        targetUid: target.snap.uid,
+        text: `${target.snap.displayName} 退出战场`,
+      });
+
+      if (target.snap.hasWishBurst && !target.wishUsed) {
+        target.wishUsed = true;
+        const livingAllies = alliesOf(target.snap.side).filter((a) => a.alive);
+        if (livingAllies.length) {
+          const wishKind = target.snap.person.wishKind ?? '';
+          const wishShort = (target.snap.person.wish ?? '').slice(0, 18);
+          if (['heal', 'care', 'food', 'longLife', 'familyLives'].includes(wishKind)) {
+            let totalHeal = 0;
+            for (const ally of livingAllies) {
+              const h = Math.round(ally.maxHp * 0.14);
+              ally.hp = Math.min(ally.maxHp, ally.hp + h);
+              totalHeal += h;
+              target.healingDone += h;
+            }
+            pushEvent({
+              round,
+              type: 'wish',
+              actorUid: target.snap.uid,
+              targetUids: livingAllies.map((a) => a.snap.uid),
+              value: Math.round(totalHeal / livingAllies.length),
+              text: `✨ ${target.snap.displayName} 留下未竟心愿「${wishShort}…」，为全体友军回复生命！`,
+            });
+          } else {
+            for (const ally of livingAllies) {
+              ally.atkBuff = Math.max(ally.atkBuff, 0.18);
+              ally.atkBuffTurns = Math.max(ally.atkBuffTurns, 2);
+              ally.shield += Math.round(ally.maxHp * 0.1);
+            }
+            pushEvent({
+              round,
+              type: 'wish',
+              actorUid: target.snap.uid,
+              targetUids: livingAllies.map((a) => a.snap.uid),
+              text: `✨ ${target.snap.displayName} 留下未竟心愿「${wishShort}…」，鼓舞全体友军并赋予护盾！`,
+            });
+          }
+        }
+      }
+    }
+
+    return { dealt: totalDmg, dodged: false, crit };
+  };
+
+  const castUltimate = (actor: RuntimeUnit): void => {
+    const skill = actor.snap.primarySkill;
+    const enemies = enemiesOf(actor.snap.side).filter((e) => e.alive);
+    const allies = alliesOf(actor.snap.side).filter((a) => a.alive);
+    if (!enemies.length) return;
+
+    actor.energy = 0;
+    const tierScale = 1 + skill.tier * 0.12; // tier 0..4 => 1.00 .. 1.48
+    const baseAtk = effectiveAtk(actor);
+
+    switch (skill.family) {
+      case 'martial': {
+        const target = pickWeightedTarget(enemies, rng);
+        applyDamage(actor, target, baseAtk * 1.48 * tierScale, {
+          ignoreDefRatio: 0.35,
+          canDodge: true,
+          canCrit: true,
+          skillName: `${skill.name}·${skill.tagName}`,
+          skillFamily: 'martial',
+        });
+        break;
+      }
+      case 'strategy': {
+        // 锁定残血或最高攻敌方
+        const target = enemies
+          .slice()
+          .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp || b.atk - a.atk)[0]!;
+        target.atkDebuff = Math.max(target.atkDebuff, 0.18);
+        target.atkDebuffTurns = Math.max(target.atkDebuffTurns, 2);
+        applyDamage(actor, target, baseAtk * 1.38 * tierScale, {
+          ignoreDefRatio: 0.2,
+          canDodge: false,
+          canCrit: true,
+          skillName: `${skill.name}·${skill.tagName}`,
+          skillFamily: 'strategy',
+        });
+        break;
+      }
+      case 'arts': {
+        const boost = 0.14 + skill.tier * 0.03;
+        for (const ally of allies) {
+          ally.atkBuff = Math.max(ally.atkBuff, boost);
+          ally.atkBuffTurns = Math.max(ally.atkBuffTurns, 2);
+          if (ally !== actor) ally.energy = Math.min(100, ally.energy + 18);
+        }
+        pushEvent({
+          round,
+          type: 'buff',
+          actorUid: actor.snap.uid,
+          targetUids: allies.map((a) => a.snap.uid),
+          skillName: `${skill.name}·${skill.tagName}`,
+          skillFamily: 'arts',
+          text: `${actor.snap.displayName} 施放【${skill.name}】，全体友军攻击 +${Math.round(boost * 100)}% 并充能！`,
+        });
+        const target = pickWeightedTarget(enemies, rng);
+        applyDamage(actor, target, baseAtk * 0.92 * tierScale, {
+          canDodge: true,
+          canCrit: true,
+          skillName: `${skill.name}·余韵`,
+          skillFamily: 'arts',
+        });
+        break;
+      }
+      case 'craft': {
+        const targets = allies
+          .slice()
+          .sort((a, b) => Number(b.snap.front) - Number(a.snap.front) || a.hp / a.maxHp - b.hp / b.maxHp)
+          .slice(0, 2);
+        const shieldVal = Math.round(baseAtk * 1.45 * tierScale);
+        for (const ally of targets) {
+          ally.shield += shieldVal;
+        }
+        pushEvent({
+          round,
+          type: 'shield',
+          actorUid: actor.snap.uid,
+          targetUids: targets.map((t) => t.snap.uid),
+          value: shieldVal,
+          skillName: `${skill.name}·${skill.tagName}`,
+          skillFamily: 'craft',
+          text: `${actor.snap.displayName} 施放【${skill.name}】，为 ${targets.map((t) => t.snap.displayName).join('、')} 构筑 ${shieldVal} 护盾！`,
+        });
+        break;
+      }
+      case 'care': {
+        const targets = allies
+          .slice()
+          .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)
+          .slice(0, 2);
+        const healVal = Math.round(baseAtk * 1.35 * tierScale);
+        for (const ally of targets) {
+          const actual = Math.min(ally.maxHp - ally.hp, healVal);
+          ally.hp = Math.min(ally.maxHp, ally.hp + healVal);
+          actor.healingDone += Math.max(0, actual);
+        }
+        pushEvent({
+          round,
+          type: 'heal',
+          actorUid: actor.snap.uid,
+          targetUids: targets.map((t) => t.snap.uid),
+          value: healVal,
+          skillName: `${skill.name}·${skill.tagName}`,
+          skillFamily: 'care',
+          text: `${actor.snap.displayName} 施放【${skill.name}】，治疗 ${targets.map((t) => t.snap.displayName).join('、')} ${healVal} 生命！`,
+        });
+        break;
+      }
+      case 'trade': {
+        const target = enemies.slice().sort((a, b) => b.energy - a.energy || b.shield - a.shield)[0]!;
+        const stolen = Math.min(28, target.energy);
+        target.energy = Math.max(0, target.energy - stolen);
+        target.shield = Math.floor(target.shield * 0.45);
+        actor.energy = Math.min(100, actor.energy + stolen);
+        applyDamage(actor, target, baseAtk * 1.25 * tierScale, {
+          canDodge: false,
+          canCrit: true,
+          skillName: `${skill.name}·${skill.tagName}`,
+          skillFamily: 'trade',
+        });
+        break;
+      }
+      case 'tech': {
+        const aoeDmg = baseAtk * 0.72 * tierScale;
+        for (const target of enemies) {
+          if (!target.alive) continue;
+          applyDamage(actor, target, aoeDmg, {
+            ignoreDefRatio: 0.45,
+            canDodge: false,
+            canCrit: true,
+            skillName: `${skill.name}·${skill.tagName}`,
+            skillFamily: 'tech',
+          });
+        }
+        break;
+      }
+      case 'grit': {
+        const target = pickWeightedTarget(enemies, rng);
+        const selfHeal = Math.round((actor.maxHp - actor.hp) * 0.22 + actor.maxHp * 0.08);
+        actor.hp = Math.min(actor.maxHp, actor.hp + selfHeal);
+        actor.healingDone += selfHeal;
+        if (!actor.undyingUsed) actor.undyingReady = true;
+        applyDamage(actor, target, baseAtk * 1.32 * tierScale, {
+          canDodge: true,
+          canCrit: true,
+          skillName: `${skill.name}·${skill.tagName}`,
+          skillFamily: 'grit',
+        });
+        break;
+      }
+      default: {
+        const target = pickWeightedTarget(enemies, rng);
+        actor.shield += Math.round(actor.maxHp * 0.1);
+        applyDamage(actor, target, baseAtk * 1.35, {
+          canDodge: true,
+          canCrit: true,
+          skillName: skill.name,
+          skillFamily: 'ordinary',
+        });
+        break;
+      }
+    }
+  };
+
+  // 主循环：每回合按速度推进 ATB，所有存活单位大致行动 1 次为一轮
+  for (round = 1; round <= MAX_BATTLE_ROUNDS; round++) {
+    if (!aliveCount(rtA) || !aliveCount(rtB)) break;
+
+    pushEvent({ round, type: 'round', text: `── 第 ${round} 回合 ──` });
+
+    // 百岁长者：每 3 回合全队攻击 +5%
+    if (round > 1 && round % 3 === 1) {
+      for (const side of ['A', 'B'] as const) {
+        const team = alliesOf(side);
+        const elder = team.find((u) => u.alive && u.snap.isElder);
+        if (elder) {
+          for (const ally of team) {
+            if (ally.alive) ally.atk = Math.round(ally.atk * 1.05);
+          }
+          pushEvent({
+            round,
+            type: 'elder',
+            actorUid: elder.snap.uid,
+            targetUids: team.filter((a) => a.alive).map((a) => a.snap.uid),
+            text: `⏳ ${elder.snap.displayName}【岁月沉淀】生效，全队攻击永久 +5%！`,
+          });
+        }
+      }
+    }
+
+    // 时光加速（第 13 回合起扣血防止无限拖平）
+    if (round >= FATIGUE_START_ROUND) {
+      const pct = 0.06 + (round - FATIGUE_START_ROUND) * 0.025;
+      for (const u of all) {
+        if (!u.alive) continue;
+        const loss = Math.max(10, Math.round(u.maxHp * pct));
+        applyDamage(null, u, loss, { isFatigue: true });
+      }
+      pushEvent({
+        round,
+        type: 'fatigue',
+        text: `⚡ 时光加速（第 ${round} 回合）：双方伤害飙升并流失 ${Math.round(pct * 100)}% 生命！`,
+      });
+      if (!aliveCount(rtA) || !aliveCount(rtB)) break;
+    }
+
+    // 本回合行动队列：基于速度 + 微弱随机先手
+    const turnOrder = all
+      .filter((u) => u.alive)
+      .map((u) => ({ u, roll: u.spd * (0.95 + rng() * 0.1) }))
+      .sort((a, b) => b.roll - a.roll)
+      .map((x) => x.u);
+
+    for (const actor of turnOrder) {
+      if (!actor.alive) continue;
+      if (!aliveCount(rtA) || !aliveCount(rtB)) break;
+
+      // 幸福续航回血
+      if (actor.hp < actor.maxHp && actor.regen > 0) {
+        const heal = Math.min(actor.maxHp - actor.hp, actor.regen);
+        actor.hp += heal;
+        actor.healingDone += heal;
+      }
+
+      actor.energy = Math.min(100, actor.energy + 15);
+
+      if (actor.energy >= 100) {
+        castUltimate(actor);
+      } else {
+        const enemies = enemiesOf(actor.snap.side).filter((e) => e.alive);
+        if (!enemies.length) break;
+        const target = pickWeightedTarget(enemies, rng);
+        actor.energy = Math.min(100, actor.energy + 35);
+        applyDamage(actor, target, effectiveAtk(actor), {
+          canDodge: true,
+          canCrit: true,
+        });
+      }
+
+      // 回合结束衰减临时 Buff/Debuff
+      if (actor.atkBuffTurns > 0) {
+        actor.atkBuffTurns--;
+        if (actor.atkBuffTurns === 0) actor.atkBuff = 0;
+      }
+      if (actor.atkDebuffTurns > 0) {
+        actor.atkDebuffTurns--;
+        if (actor.atkDebuffTurns === 0) actor.atkDebuff = 0;
+      }
+    }
+  }
+
+  const finalRound = Math.min(round, MAX_BATTLE_ROUNDS);
+  const aliveA = aliveCount(rtA);
+  const aliveB = aliveCount(rtB);
+  let winner: BattleSide | 'draw';
+  if (aliveA > 0 && aliveB === 0) winner = 'A';
+  else if (aliveB > 0 && aliveA === 0) winner = 'B';
+  else {
+    const ratioA = rtA.reduce((s, u) => s + u.hp, 0) / Math.max(1, rtA.reduce((s, u) => s + u.maxHp, 0));
+    const ratioB = rtB.reduce((s, u) => s + u.hp, 0) / Math.max(1, rtB.reduce((s, u) => s + u.maxHp, 0));
+    if (Math.abs(ratioA - ratioB) < 0.005) winner = 'draw';
+    else winner = ratioA > ratioB ? 'A' : 'B';
+  }
+
+  const summaries: BattleUnitSummary[] = all.map((u) => ({
+    uid: u.snap.uid,
+    side: u.snap.side,
+    slot: u.snap.slot,
+    displayName: u.snap.displayName,
+    tier: u.snap.person.tier,
+    damageDealt: u.damageDealt,
+    healingDone: u.healingDone,
+    damageTaken: u.damageTaken,
+    kills: u.kills,
+    alive: u.alive,
+    hpLeft: Math.max(0, Math.round(u.hp)),
+    maxHp: u.maxHp,
+  }));
+
+  const mvpCandidates = summaries
+    .filter((s) => (winner === 'draw' ? true : s.side === winner))
+    .sort(
+      (a, b) =>
+        b.damageDealt + b.healingDone * 1.15 + b.kills * 180 -
+        (a.damageDealt + a.healingDone * 1.15 + a.kills * 180),
+    );
+  const mvpUid = mvpCandidates[0]?.uid ?? null;
+
+  pushEvent({
+    round: finalRound,
+    type: 'end',
+    text:
+      winner === 'A'
+        ? `🏆 胜利！共激战 ${finalRound} 回合`
+        : winner === 'B'
+          ? `💀 惜败，共激战 ${finalRound} 回合`
+          : `🤝 平局！双方势均力敌`,
+  });
+
+  return {
+    seed,
+    winner,
+    rounds: finalRound,
+    unitsA: rtA.map((r) => r.snap),
+    unitsB: rtB.map((r) => r.snap),
+    synergiesA: modA.synergies,
+    synergiesB: modB.synergies,
+    events,
+    summaries,
+    mvpUid,
+  };
+}
+
+/**
+ * 智能自动配队：在预算上限内挑选最多 5 张不同人物，按坦克/输出自动分配前排(0-1)与后排(2-4)
+ */
+export function autoBuildLineup(
+  keys: string[],
+  cardWishes: Record<string, number> = {},
+  nameOverrides: Record<string, string> = {},
+  budget = ARENA_BUDGET,
+): PvpSlotCard[] {
+  const candidates: {
+    key: string;
+    id: number;
+    person: PersonSnapshot;
+    cost: number;
+    power: number;
+    tankScore: number;
+    valueRatio: number;
+  }[] = [];
+
+  const seenId = new Set<number>();
+  for (const key of keys) {
+    try {
+      const id = Number(key.split(':')[0]);
+      if (!Number.isFinite(id) || seenId.has(id)) continue;
+      const slotCard: PvpSlotCard = {
+        key,
+        slot: 0,
+        ...(cardWishes[key] ? { wishId: cardWishes[key] } : {}),
+        ...(nameOverrides[key] ? { nameOverride: nameOverrides[key] } : {}),
+      };
+      const unit = buildBattleUnit(slotCard, 'A');
+      seenId.add(id);
+      candidates.push({
+        key,
+        id,
+        person: unit.person,
+        cost: unit.stats.cost,
+        power: unit.stats.power,
+        tankScore: unit.stats.maxHp + unit.stats.def * 4 + (unit.isChild ? -500 : 0),
+        valueRatio: unit.stats.power / Math.max(20, unit.stats.cost),
+      });
+    } catch {
+      /* ignore */
+    }
+  }
+
+  if (!candidates.length) return [];
+
+  // 先选 1~2 张高战力核心，再用高性价比卡填满至 5 人
+  const byPower = candidates.slice().sort((a, b) => b.power - a.power);
+  const byValue = candidates.slice().sort((a, b) => b.valueRatio - a.valueRatio);
+
+  const picked: typeof candidates = [];
+  const used = new Set<string>();
+  let spent = 0;
+
+  const tryPick = (c: (typeof candidates)[number], reserveSlots: number): boolean => {
+    if (used.has(c.key) || picked.length >= MAX_LINEUP_SLOTS) return false;
+    const minNeededForRest = reserveSlots * 45;
+    if (spent + c.cost + minNeededForRest > budget) return false;
+    picked.push(c);
+    used.add(c.key);
+    spent += c.cost;
+    return true;
+  };
+
+  // 先挑最多 2 位高战核心（保留后续槽位最低预算）
+  for (const c of byPower) {
+    if (picked.length >= 2) break;
+    const remainTarget = Math.min(candidates.length, MAX_LINEUP_SLOTS) - picked.length - 1;
+    tryPick(c, Math.max(0, remainTarget));
+  }
+  // 再用性价比最高的卡补齐
+  for (const c of byValue) {
+    if (picked.length >= MAX_LINEUP_SLOTS) break;
+    if (used.has(c.key)) continue;
+    if (spent + c.cost <= budget) {
+      picked.push(c);
+      used.add(c.key);
+      spent += c.cost;
+    }
+  }
+  // 若预算还有空余且没满 5 人，按最低费补足
+  if (picked.length < MAX_LINEUP_SLOTS) {
+    for (const c of candidates.slice().sort((a, b) => a.cost - b.cost)) {
+      if (picked.length >= MAX_LINEUP_SLOTS) break;
+      if (used.has(c.key)) continue;
+      if (spent + c.cost <= budget) {
+        picked.push(c);
+        used.add(c.key);
+        spent += c.cost;
+      }
+    }
+  }
+  // 如果连一张都没选进（极端低预算），兜底选最便宜的一张
+  if (!picked.length) {
+    picked.push(candidates.slice().sort((a, b) => a.cost - b.cost)[0]!);
+  }
+
+  // 最肉的前 2 张放前排 (0, 1)，其余放后排 (2, 3, 4)
+  const frontCount = Math.min(2, picked.length);
+  const sortedTank = picked.slice().sort((a, b) => b.tankScore - a.tankScore);
+  const front = sortedTank.slice(0, frontCount);
+  const back = sortedTank.slice(frontCount).sort((a, b) => b.power - a.power);
+
+  const result: PvpSlotCard[] = [];
+  front.forEach((c, i) => {
+    result.push({
+      key: c.key,
+      slot: i,
+      ...(cardWishes[c.key] ? { wishId: cardWishes[c.key] } : {}),
+      ...(nameOverrides[c.key] ? { nameOverride: nameOverrides[c.key] } : {}),
+    });
+  });
+  back.forEach((c, i) => {
+    result.push({
+      key: c.key,
+      slot: 2 + i,
+      ...(cardWishes[c.key] ? { wishId: cardWishes[c.key] } : {}),
+      ...(nameOverrides[c.key] ? { nameOverride: nameOverrides[c.key] } : {}),
+    });
+  });
+  return result;
+}
+
+export interface AsyncOpponent {
+  uid: number; // 0 = 系统旅人
+  name: string;
+  rating: number;
+  lv: number;
+  wins: number;
+  losses: number;
+  lineup: PvpSlotCard[];
+  totalCost: number;
+  isBot: boolean;
+  tagline?: string;
+}
+
+const BOT_ARCHETYPES = [
+  { name: '市井行旅团', tagline: '高性价比平民快攻', tiers: [0, 0, 1, 1, 0], famousCount: 0 },
+  { name: '丝路驼队', tagline: '跨洲旅人均衡阵', tiers: [1, 1, 1, 2, 0], famousCount: 0 },
+  { name: '古典学园', tagline: '高智谋略精准打击', tiers: [2, 1, 1, 2, 1], famousCount: 1 },
+  { name: '霓虹极客社', tagline: '现代科技先手暴击', tiers: [2, 2, 1, 1, 1], famousCount: 1 },
+  { name: '群星议会', tagline: '历史名宿压阵', tiers: [3, 2, 1, 1, 0], famousCount: 2 },
+  { name: '百亿守望者', tagline: '至臻传奇核心队', tiers: [4, 2, 1, 0, 0], famousCount: 2 },
+];
+
+function pickBotCard(tier: number, wantFamous: boolean, rng: () => number): PvpSlotCard | null {
+  if (wantFamous && HISTORICAL_ROWS.length) {
+    for (let i = 0; i < 40; i++) {
+      const row = HISTORICAL_ROWS[Math.floor(rng() * HISTORICAL_ROWS.length)]!;
+      const id = identityOf(row[0]);
+      const age = Math.floor(id.maxAge * (0.45 + rng() * 0.4));
+      const p = snapshot(id, age);
+      if (p.tier >= Math.max(1, tier - 1) && p.tier <= tier + 1) {
+        return { key: personKey(p), slot: 0 };
+      }
+    }
+  }
+  const block = GIFT_BLOCKS.find(([t]) => t === tier);
+  for (let i = 0; i < 40; i++) {
+    const rawId = block ? giftId(giftSlotAt(tier, rng())) : 1 + Math.floor(rng() * TOTAL);
+    const id = identityOf(rawId);
+    if (id.historical) continue;
+    const age = Math.floor(id.maxAge * (0.3 + rng() * 0.6));
+    const p = snapshot(id, age);
+    if (p.tier === tier || i > 28) {
+      return { key: personKey(p), slot: 0 };
+    }
+  }
+  return null;
+}
+
+/**
+ * 为单机模式或在线人数不足时，按玩家当前分段生成 3 名真实卡池构成的异步旅人对手
+ */
+export function generateBotOpponents(myRating: number, seed: number, count = 3): AsyncOpponent[] {
+  const rng = randomFor(Math.abs(seed) || 77, 0x2b7e1516);
+  const out: AsyncOpponent[] = [];
+
+  for (let idx = 0; idx < count; idx++) {
+    const ratingOffset = Math.round((idx - 1) * 75 + (rng() - 0.5) * 60);
+    const botRating = Math.max(750, myRating + ratingOffset);
+    const bracket = clamp(
+      Math.floor((botRating - 850) / 210) + (idx === 2 ? 1 : 0),
+      0,
+      BOT_ARCHETYPES.length - 1,
+    );
+    const arch = BOT_ARCHETYPES[bracket]!;
+
+    const rawKeys: string[] = [];
+    for (let k = 0; k < arch.tiers.length; k++) {
+      const wantFamous = k < arch.famousCount;
+      const picked = pickBotCard(arch.tiers[k]!, wantFamous, rng);
+      if (picked && !rawKeys.includes(picked.key)) rawKeys.push(picked.key);
+    }
+
+    const lineup = autoBuildLineup(rawKeys, {}, {}, ARENA_BUDGET);
+    const totalCost = lineupTotalCost(lineup);
+    const wins = Math.max(1, Math.floor((botRating - 700) / 35 + rng() * 12));
+    const losses = Math.max(0, Math.floor(wins * (0.45 + rng() * 0.5)));
+
+    out.push({
+      uid: 0,
+      name: `${arch.name} #${10 + Math.floor(rng() * 89)}`,
+      rating: botRating,
+      lv: Math.max(3, Math.floor(botRating / 45)),
+      wins,
+      losses,
+      lineup,
+      totalCost,
+      isBot: true,
+      tagline: arch.tagline,
+    });
+  }
+
+  return out;
+}
+
+export function formatRarityKey(tier: number): string {
+  return RARITIES[clamp(tier, 0, RARITIES.length - 1)]!.key;
+}

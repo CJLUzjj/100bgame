@@ -1,7 +1,13 @@
 import type {
+  ClientPayloadMap,
   IncrementalMutation,
   PlayerShowcaseDTO,
   PlayerSummaryDTO,
+  PvpOpponentDTO,
+  PvpProfileDTO,
+  PvpReportResultPayload,
+  PvpSlotCardDTO,
+  PvpStatePayload,
   SocialEventPayload,
   SocialListPayload,
   SocialSearchPayload,
@@ -38,12 +44,24 @@ export interface SocialTransport {
   onSocialEvent: (fn: (payload: SocialEventPayload) => void) => () => void;
 }
 
+export interface PvpTransport {
+  isOnline: () => boolean;
+  getMe: () => { uid: number; name: string; username: string | null } | null;
+  openLoginGate: () => void;
+  getPvpState: () => Promise<PvpStatePayload>;
+  savePvpDefense: (defenseLineup: PvpSlotCardDTO[], totalCost: number) => Promise<PvpProfileDTO>;
+  matchPvpOpponents: (excludeUids?: number[]) => Promise<PvpOpponentDTO[]>;
+  getPvpOpponent: (uid: number) => Promise<PvpOpponentDTO | null>;
+  reportPvpBattle: (payload: ClientPayloadMap['pvp.report']) => Promise<PvpReportResultPayload>;
+}
+
 export interface GameRuntimeBridge {
   getPlayMode: () => 'offline' | 'online';
   serializeSave: () => Record<string, unknown>;
   setOnlineSyncHandler: (handler: ((snapshot: Record<string, unknown>) => void) | null) => void;
   setOnlineMutationHandler: (handler: ((mutation: IncrementalMutation) => void) | null) => void;
   attachSocialTransport: (transport: SocialTransport) => void;
+  attachPvpTransport: (transport: PvpTransport) => void;
   onAuthStateChanged: () => void;
   switchToOfflineSave: () => void;
   switchToOnlineSave: (remoteSave: Record<string, unknown> | null | undefined) => boolean;

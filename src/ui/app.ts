@@ -157,6 +157,7 @@ import type { PackHighlightDTO } from '../../server/protocol.ts';
 import { portrait } from '../render/portrait';
 import type { BootProgressEvent, GameRuntimeBridge } from './gameBridge';
 import { icon, mountStaticIcons } from './icons';
+import { createPvpController } from './pvp';
 import { badge, exceededPercent, radarMarkup } from './radar';
 import { createSocialController } from './social';
 
@@ -223,6 +224,7 @@ export async function bootApp(
     market: byId('marketView'),
     trophy: byId('trophyView'),
     social: byId('socialView'),
+    arena: byId('arenaView'),
   };
   const stage = byId('stage');
   const pouch = byId<HTMLButtonElement>('pouch');
@@ -232,7 +234,7 @@ export async function bootApp(
   const packWrap = byId('packWrap');
   const ctaRow = document.querySelector<HTMLElement>('.cta-row')!;
 
-  type ResultSource = 'home' | 'binder' | 'gift' | 'social' | 'broadcast';
+  type ResultSource = 'home' | 'binder' | 'gift' | 'social' | 'broadcast' | 'arena';
 
   let screen: ScreenName = 'home';
   let viewed: PersonSnapshot | null = null;
@@ -514,12 +516,13 @@ export async function bootApp(
   const dockMoreButton = byId<HTMLButtonElement>('dockMoreButton');
   const dockMoreDot = byId('dockMoreDot');
   const socialBadge = byId('socialBadge');
-  const tabIds: Record<'home' | 'binder' | 'trophy' | 'market' | 'social', string> = {
+  const tabIds: Record<'home' | 'binder' | 'trophy' | 'market' | 'social' | 'arena', string> = {
     home: 'homeButton',
     binder: 'binderButton',
     trophy: 'trophyButton',
     market: 'marketButton',
     social: 'socialButton',
+    arena: 'arenaButton',
   };
   const drawerTabs = new Set<ScreenName>(['trophy', 'social']);
   const tabScroll: Record<string, number> = {
@@ -528,6 +531,7 @@ export async function bootApp(
     trophy: 0,
     market: 0,
     social: 0,
+    arena: 0,
   };
   let dockOpen = false;
 
@@ -770,7 +774,7 @@ export async function bootApp(
   ): void {
     viewed = p;
     resultSource = source;
-    const readOnly = source === 'social' || source === 'broadcast';
+    const readOnly = source === 'social' || source === 'broadcast' || source === 'arena';
     lastPastOwnerOverride = readOnly ? pastOwnerOverride : undefined;
     {
       const owner = readOnly ? pastOwnerOverride : save.pastLives?.[personKey(p)];
@@ -811,9 +815,11 @@ export async function bootApp(
         ? '返回图鉴'
         : source === 'social'
           ? '返回展柜'
-          : source === 'gift' || source === 'broadcast'
-            ? '返回'
-            : '返回开包';
+          : source === 'arena'
+            ? '返回编队'
+            : source === 'gift' || source === 'broadcast'
+              ? '返回'
+              : '返回开包';
     updateAgain(source);
     ctaRow.hidden = source === 'binder' || source === 'gift' || readOnly;
     byId('shareRow').hidden = source !== 'binder' || isNamesakeCard(personKey(p));
@@ -1803,6 +1809,26 @@ export async function bootApp(
     );
   }
 
+  const pvp = createPvpController({
+    container: byId('arenaView'),
+    onPreviewCard(person) {
+      renderPerson(person, 'arena', false);
+    },
+    sfx,
+    nameOf,
+  });
+
+  function showArena(): void {
+    if (opening || chestBusy) return;
+    if (screen === 'arena') {
+      setDockOpen(false);
+      return;
+    }
+    sfx('nav');
+    show('arena');
+    pvp.open();
+  }
+
   const social = createSocialController({
     container: byId('socialView'),
     banner: byId<HTMLButtonElement>('broadcastBanner'),
@@ -1816,6 +1842,11 @@ export async function bootApp(
         broadcastReturnScreen = screen === 'result' ? broadcastReturnScreen : screen;
       }
       renderPerson(person, source, false, pastOwner);
+    },
+    onChallengeFriend(uid, name) {
+      show('arena');
+      pvp.open();
+      void pvp.challengePlayer(uid, name);
     },
     sfx,
     nameOf,
@@ -1839,12 +1870,18 @@ export async function bootApp(
     } else if (resultSource === 'social') {
       show('social');
       social.reopen();
+    } else if (resultSource === 'arena') {
+      show('arena');
+      pvp.reopen();
     } else if (resultSource === 'broadcast') {
       const target = broadcastReturnScreen;
       if (target === 'binder') showBinder();
       else if (target === 'social') {
         show('social');
         social.reopen();
+      } else if (target === 'arena') {
+        show('arena');
+        pvp.reopen();
       } else if (target === 'market' || target === 'trophy') {
         show(target);
       } else {
@@ -1866,6 +1903,7 @@ export async function bootApp(
     sfx('nav');
     showBinder();
   });
+  byId('arenaButton').addEventListener('click', showArena);
   byId('socialButton').addEventListener('click', showSocial);
   byId('allTab').addEventListener('click', () => {
     sfx('tick');
@@ -1997,7 +2035,7 @@ export async function bootApp(
     }
   });
   byId('favoriteButton').addEventListener('click', (event) => {
-    if (!viewed || resultSource === 'social' || resultSource === 'broadcast') return;
+    if (!viewed || resultSource === 'social' || resultSource === 'broadcast' || resultSource === 'arena') return;
     toggleFavorite(personKey(viewed), event.currentTarget as HTMLElement);
     favoriteState();
   });
@@ -4711,6 +4749,7 @@ export async function bootApp(
     if (screen === 'trophy') renderTrophies();
     if (screen === 'binder') renderBinder();
     if (screen === 'social') social.renderIfVisible();
+    if (screen === 'arena') pvp.renderIfVisible();
     if (screen === 'result' && viewed) {
       renderPerson(viewed, resultSource, false, lastPastOwnerOverride);
     }
@@ -4788,10 +4827,17 @@ export async function bootApp(
     setOnlineSyncHandler,
     setOnlineMutationHandler,
     attachSocialTransport: (t) => social.attachTransport(t),
-    onAuthStateChanged: () => social.onAuthStateChanged(),
+    attachPvpTransport: (t) => pvp.attachTransport(t),
+    onAuthStateChanged: () => {
+      social.onAuthStateChanged();
+      pvp.onAuthStateChanged();
+    },
     switchToOfflineSave,
     switchToOnlineSave,
-    onSaveReloaded: reloadFromSave,
+    onSaveReloaded: () => {
+      reloadFromSave();
+      pvp.onSaveReloaded();
+    },
     openLanguageDialog,
     setLang: (code: LangCode) => setLangAsync(code, true),
     playSfx: (name) => sfx(name),
