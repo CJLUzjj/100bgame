@@ -56,6 +56,7 @@ export class GameClient {
   constructor(
     private readonly url: string = defaultServerUrl(),
     private readonly requestTimeoutMs = 10_000,
+    private readonly connectTimeoutMs = 5_000,
   ) {}
 
   /** 建立连接，在收到服务端 `session.welcome` 后 resolve */
@@ -66,6 +67,20 @@ export class GameClient {
       const ws = new WebSocket(this.url);
       this.ws = ws;
       let welcomed = false;
+      let settled = false;
+
+      const connectTimer = setTimeout(() => {
+        if (welcomed || settled) return;
+        settled = true;
+        this.state = 'closed';
+        this.ws = null;
+        try {
+          ws.close();
+        } catch {
+          /* ignore */
+        }
+        reject(new GameClientError('TIMEOUT', 'connection timed out'));
+      }, this.connectTimeoutMs);
 
       ws.onmessage = (ev) => {
         let msg: ServerEnvelope;
@@ -76,6 +91,9 @@ export class GameClient {
         }
         if (msg.type === 'session.welcome' && !welcomed) {
           welcomed = true;
+          clearTimeout(connectTimer);
+          if (settled) return;
+          settled = true;
           this.state = 'open';
           this.sessionId = msg.payload.sessionId;
           resolve(msg.payload.sessionId);
@@ -84,8 +102,11 @@ export class GameClient {
       };
 
       ws.onclose = (ev) => {
-        this.state = 'closed';
-        this.ws = null;
+        clearTimeout(connectTimer);
+        if (this.ws === ws) {
+          this.state = 'closed';
+          this.ws = null;
+        }
         this.uid = null;
         this.player = null;
         this.username = null;
@@ -94,8 +115,14 @@ export class GameClient {
           p.reject(new GameClientError('DISCONNECTED', `connection closed (${ev.code})`));
           this.pending.delete(id);
         }
-        if (!welcomed) reject(new GameClientError('DISCONNECTED', `connection failed (${ev.code})`));
-        else for (const fn of this.closeListeners) fn(ev.code);
+        if (!welcomed) {
+          if (!settled) {
+            settled = true;
+            reject(new GameClientError('DISCONNECTED', `connection failed (${ev.code})`));
+          }
+        } else {
+          for (const fn of this.closeListeners) fn(ev.code);
+        }
       };
     });
   }

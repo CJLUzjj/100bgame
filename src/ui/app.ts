@@ -1,3 +1,4 @@
+import '../styles/game.css';
 import type {
   LangCode,
   MarketState,
@@ -19,9 +20,10 @@ import {
   personKey,
   RARITIES,
   scorePlacement,
+  warmHistoricalTiers,
 } from '../core/generator';
 import { giftSeal } from '../core/giftSeal';
-import { detectLang, LANG, LANG_ICON, LANGS, setLang, tr, trNode } from '../core/i18n';
+import { detectLang, LANG, LANG_ICON, LANGS, setLang, setLangAsync, tr, trNode } from '../core/i18n';
 import { toHant } from '../core/names';
 import {
   LEVEL_CELLS,
@@ -55,7 +57,10 @@ import {
   packPityProgress,
   pastLife,
   pityAfterPack,
+  playMode,
   save,
+  serializeSave,
+  setOnlineSyncHandler,
   SHELF_INTERVAL,
   SHELF_TIER,
   shelfKinds,
@@ -63,6 +68,8 @@ import {
   shelfSlot,
   storageIssue,
   storeSave,
+  switchToOfflineSave,
+  switchToOnlineSave,
 } from '../core/save';
 import {
   cupIcon,
@@ -146,11 +153,26 @@ import {
   packThumbs,
 } from '../render/packArt';
 import { portrait } from '../render/portrait';
-import { bootAuth } from './auth';
+import type { BootProgressEvent, GameRuntimeBridge } from './gameBridge';
 import { icon, mountStaticIcons } from './icons';
 import { badge, exceededPercent, radarMarkup } from './radar';
 
-export function bootApp(): void {
+const nextFrame = (): Promise<void> =>
+  new Promise((resolve) => requestAnimationFrame(() => resolve()));
+
+export async function bootApp(
+  onProgress?: (ev: BootProgressEvent) => void,
+): Promise<GameRuntimeBridge> {
+  const report = (percent: number, stage: BootProgressEvent['stage']) => {
+    onProgress?.({ percent, stage });
+  };
+
+  report(50, 'lang');
+  await setLangAsync(detectLang(), false);
+
+  report(66, 'world');
+  await nextFrame();
+
   mountStaticIcons();
   bindAudioGlobalEvents();
   bindMiniPackGlobalEvents();
@@ -3995,6 +4017,8 @@ export function bootApp(): void {
   fxRuntime.onRecoverChargeFx = recoverChargeFx;
 
   /* ---------- boot renderers & state ---------- */
+  report(78, 'render');
+  await nextFrame();
   if (!initPack3d()) showPackFallback();
   document.fonts
     ?.load('750 16px Archive', '1000亿分之一')
@@ -4004,8 +4028,6 @@ export function bootApp(): void {
     })
     .catch(() => {});
 
-  document.documentElement.style.setProperty('--paper-tex', `url(${paperTexture(1)})`);
-  document.documentElement.style.setProperty('--desk-tex', `url(${paperTexture(0.55)})`);
   sizeFx();
   byId('fx').hidden = true;
   window.addEventListener('resize', () => {
@@ -4420,17 +4442,43 @@ export function bootApp(): void {
   window.addEventListener('resize', fitDock);
 
   updateSharedDock(screen);
-  setLang(detectLang(), false);
+  const latestLang = detectLang();
+  if (latestLang !== LANG) {
+    await setLangAsync(latestLang, false);
+  } else if (LANG !== 'zh') {
+    trNode(document.body);
+  }
   paintLangButton();
+  paintAboutButton();
   fitTitle();
   fitDock();
-  bootAuth({
+
+  document.body.classList.remove('auth-booting');
+  report(100, 'ready');
+
+  const scheduleIdle = (fn: () => void, fallbackMs: number) => {
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(fn);
+    } else {
+      setTimeout(fn, fallbackMs);
+    }
+  };
+  scheduleIdle(() => {
+    document.documentElement.style.setProperty('--paper-tex', `url(${paperTexture(1)})`);
+    document.documentElement.style.setProperty('--desk-tex', `url(${paperTexture(0.55)})`);
+  }, 150);
+  scheduleIdle(prepareCardBackArt, 400);
+  scheduleIdle(warmHistoricalTiers, 650);
+
+  return {
+    getPlayMode: () => playMode,
+    serializeSave,
+    setOnlineSyncHandler,
+    switchToOfflineSave,
+    switchToOnlineSave,
     onSaveReloaded: reloadFromSave,
-    onOpenLanguageDialog: openLanguageDialog,
-  });
-  if (typeof window.requestIdleCallback === 'function') {
-    window.requestIdleCallback(prepareCardBackArt);
-  } else {
-    setTimeout(prepareCardBackArt, 400);
-  }
+    openLanguageDialog,
+    setLang: (code: LangCode) => setLangAsync(code, true),
+    playSfx: (name) => sfx(name),
+  };
 }

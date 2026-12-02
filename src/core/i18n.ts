@@ -1,30 +1,72 @@
 import type { I18nPack, LangCode } from '../types';
-import { populateI18nData } from '../data/i18nData';
+import { detectInitialLang, isSupportedLang, LANG_ICON, LANG_KEY, LANGS } from './langMeta';
 import { localName, NAME_LATIN, toHant } from './names';
-import { WU_ZETIAN_ROLES } from './rng';
-import { historicalProfileWishes, WISH_CALLS, WU_ZETIAN_EMPRESS_WISH } from './wishes';
+import { historicalProfileWishes, WISH_CALLS } from './wishes';
 
-export const LANGS: [LangCode, string][] = [
-  ['en', 'English'],
-  ['zh', '简体中文'],
-  ['zh-Hant', '繁體中文'],
-  ['ja', '日本語'],
-  ['ko', '한국어'],
-  ['es', 'Español'],
-  ['pt', 'Português'],
-  ['fr', 'Français'],
-  ['de', 'Deutsch'],
-  ['it', 'Italiano'],
-  ['ru', 'Русский'],
-  ['ar', 'العربية'],
-  ['hi', 'हिन्दी'],
-  ['id', 'Bahasa Indonesia'],
-  ['tr', 'Türkçe'],
-  ['vi', 'Tiếng Việt'],
-  ['th', 'ไทย'],
-];
+export { LANGS, LANG_KEY, LANG_ICON };
+
+interface LocaleModuleData {
+  pack: I18nPack;
+  wishMap?: Record<string, string>;
+}
+
+const LOCALE_LOADERS: Partial<Record<LangCode, () => Promise<{ default: LocaleModuleData }>>> = {
+  en: () => import('../data/i18n/en'),
+  'zh-Hant': () => import('../data/i18n/zh-Hant'),
+  ja: () => import('../data/i18n/ja'),
+  ko: () => import('../data/i18n/ko'),
+  es: () => import('../data/i18n/es'),
+  pt: () => import('../data/i18n/pt'),
+  fr: () => import('../data/i18n/fr'),
+  de: () => import('../data/i18n/de'),
+  it: () => import('../data/i18n/it'),
+  ru: () => import('../data/i18n/ru'),
+  ar: () => import('../data/i18n/ar'),
+  hi: () => import('../data/i18n/hi'),
+  id: () => import('../data/i18n/id'),
+  tr: () => import('../data/i18n/tr'),
+  vi: () => import('../data/i18n/vi'),
+  th: () => import('../data/i18n/th'),
+};
+
+const GIFT_OVERRIDES: Record<string, [string, string]> = {
+  en: ['Gifts claimed today: $1 / $2', 'Daily gift limit reached'],
+  ja: ['今日受け取ったギフト：$1 / $2', '今日のギフト受け取り上限に達しました'],
+  ko: ['오늘 받은 선물: $1 / $2', '오늘 받을 수 있는 선물을 모두 받았습니다'],
+  es: ['Regalos recibidos hoy: $1 / $2', 'Has alcanzado el límite diario de regalos'],
+  pt: ['Presentes resgatados hoje: $1 / $2', 'Você atingiu o limite diário de presentes'],
+  fr: ['Cadeaux reçus aujourd’hui : $1 / $2', 'Limite quotidienne de cadeaux atteinte'],
+  de: ['Heute erhaltene Geschenke: $1 / $2', 'Tägliches Geschenkelimit erreicht'],
+  it: ['Regali riscattati oggi: $1 / $2', 'Limite giornaliero di regali raggiunto'],
+  ru: ['Подарков получено сегодня: $1 / $2', 'Достигнут дневной лимит подарков'],
+  ar: ['الهدايا المستلمة اليوم: $1 / $2', 'بلغت الحد اليومي للهدايا'],
+  hi: ['आज लिए गए उपहार: $1 / $2', 'आज के उपहारों की सीमा पूरी हो गई'],
+  id: ['Hadiah yang diklaim hari ini: $1 / $2', 'Batas hadiah harian tercapai'],
+  tr: ['Bugün alınan hediyeler: $1 / $2', 'Günlük hediye sınırına ulaşıldı'],
+  vi: ['Quà đã nhận hôm nay: $1 / $2', 'Đã đạt giới hạn nhận quà hôm nay'],
+  th: ['ของขวัญที่รับวันนี้: $1 / $2', 'ถึงขีดจำกัดการรับของขวัญวันนี้แล้ว'],
+};
+
+const HOME_OVERRIDES: Record<string, string> = {
+  en: 'Home',
+  ja: 'ホーム',
+  ko: '홈',
+  es: 'Inicio',
+  pt: 'Início',
+  fr: 'Accueil',
+  de: 'Start',
+  it: 'Home',
+  ru: 'Главная',
+  ar: 'الرئيسية',
+  hi: 'होम',
+  id: 'Beranda',
+  tr: 'Ana sayfa',
+  vi: 'Trang chủ',
+  th: 'หน้าหลัก',
+};
 
 export const I18N: Record<string, I18nPack> = {};
+const localeInFlight = new Map<LangCode, Promise<void>>();
 
 export function i18nWishes(lang: string, M: Record<string, string>): void {
   const W = I18N[lang]!.words;
@@ -49,54 +91,52 @@ export function i18nWishes(lang: string, M: Record<string, string>): void {
   }
 }
 
-populateI18nData(I18N, i18nWishes, WISH_CALLS, WU_ZETIAN_EMPRESS_WISH, WU_ZETIAN_ROLES);
+function loadSingleLocale(code: LangCode): Promise<void> {
+  if (code === 'zh' || I18N[code]?.ready) return Promise.resolve();
+  const existing = localeInFlight.get(code);
+  if (existing) return existing;
+  const loader = LOCALE_LOADERS[code];
+  if (!loader) return Promise.resolve();
+  const task = loader()
+    .then(({ default: data }) => {
+      I18N[code] = {
+        ...data.pack,
+        words: { ...data.pack.words },
+        pats: { ...data.pack.pats },
+      };
+      if (data.wishMap) {
+        i18nWishes(code, data.wishMap);
+      }
+      const gift = GIFT_OVERRIDES[code];
+      if (gift) {
+        I18N[code]!.pats.giftQuota = gift[0];
+        I18N[code]!.words['今日礼物已领完'] = gift[1];
+      }
+      if (code === 'en') {
+        Object.assign(I18N[code]!.words, { 关于: 'About', 隐私政策: 'Privacy policy', 联系: 'Contact' });
+      }
+      const homeLabel = HOME_OVERRIDES[code];
+      if (homeLabel) {
+        I18N[code]!.words['主页'] = homeLabel;
+      }
+    })
+    .finally(() => {
+      localeInFlight.delete(code);
+    });
+  localeInFlight.set(code, task);
+  return task;
+}
 
-for (const [locale, [quota, limit]] of Object.entries({
-  en: ['Gifts claimed today: $1 / $2', 'Daily gift limit reached'],
-  ja: ['今日受け取ったギフト：$1 / $2', '今日のギフト受け取り上限に達しました'],
-  ko: ['오늘 받은 선물: $1 / $2', '오늘 받을 수 있는 선물을 모두 받았습니다'],
-  es: ['Regalos recibidos hoy: $1 / $2', 'Has alcanzado el límite diario de regalos'],
-  pt: ['Presentes resgatados hoje: $1 / $2', 'Você atingiu o limite diário de presentes'],
-  fr: ['Cadeaux reçus aujourd’hui : $1 / $2', 'Limite quotidienne de cadeaux atteinte'],
-  de: ['Heute erhaltene Geschenke: $1 / $2', 'Tägliches Geschenkelimit erreicht'],
-  it: ['Regali riscattati oggi: $1 / $2', 'Limite giornaliero di regali raggiunto'],
-  ru: ['Подарков получено сегодня: $1 / $2', 'Достигнут дневной лимит подарков'],
-  ar: ['الهدايا المستلمة اليوم: $1 / $2', 'بلغت الحد اليومي للهدايا'],
-  hi: ['आज लिए गए उपहार: $1 / $2', 'आज के उपहारों की सीमा पूरी हो गई'],
-  id: ['Hadiah yang diklaim hari ini: $1 / $2', 'Batas hadiah harian tercapai'],
-  tr: ['Bugün alınan hediyeler: $1 / $2', 'Günlük hediye sınırına ulaşıldı'],
-  vi: ['Quà đã nhận hôm nay: $1 / $2', 'Đã đạt giới hạn nhận quà hôm nay'],
-  th: ['ของขวัญที่รับวันนี้: $1 / $2', 'ถึงขีดจำกัดการรับของขวัญวันนี้แล้ว'],
-} as Record<string, [string, string]>)) {
-  if (I18N[locale]) {
-    I18N[locale]!.pats.giftQuota = quota;
-    I18N[locale]!.words['今日礼物已领完'] = limit;
+/** 按需动态加载目标语言包（zh 零开销；非 zh/zh-Hant/en 语言并行加载 en 作为回退） */
+export async function ensureLangLoaded(code: LangCode): Promise<void> {
+  if (code === 'zh') return;
+  if (code === 'zh-Hant' || code === 'en') {
+    await loadSingleLocale(code);
+    return;
   }
+  await Promise.all([loadSingleLocale(code), loadSingleLocale('en')]);
 }
 
-if (I18N.en) {
-  Object.assign(I18N.en.words, { 关于: 'About', 隐私政策: 'Privacy policy', 联系: 'Contact' });
-}
-
-for (const [code, label] of Object.entries({
-  en: 'Home',
-  ja: 'ホーム',
-  ko: '홈',
-  es: 'Inicio',
-  pt: 'Início',
-  fr: 'Accueil',
-  de: 'Start',
-  it: 'Home',
-  ru: 'Главная',
-  ar: 'الرئيسية',
-  hi: 'होम',
-  id: 'Beranda',
-  tr: 'Ana sayfa',
-  vi: 'Trang chủ',
-  th: 'หน้าหลัก',
-})) {
-  if (I18N[code]) I18N[code]!.words['主页'] = label;
-}
 
 export const I18N_PATS: [string, RegExp][] = [
   ['lv', /^([\d,]+) 级$/],
@@ -178,28 +218,13 @@ export const I18N_PATS: [string, RegExp][] = [
 ];
 
 export let LANG: LangCode = 'zh';
-export const LANG_KEY = 'archive-lang';
 
 export function langReady(code: string | null | undefined): code is LangCode {
-  return code === 'zh' || (!!code && !!I18N[code]?.ready);
+  return isSupportedLang(code);
 }
 
 export function detectLang(): LangCode {
-  const supported = (code: string | null | undefined): code is LangCode =>
-    !!code && LANGS.some(([available]) => available === code) && langReady(code);
-  try {
-    const saved = localStorage.getItem(LANG_KEY);
-    if (supported(saved)) return saved;
-  } catch {}
-  const preferred = navigator.languages?.length ? navigator.languages : [navigator.language];
-  for (const locale of preferred) {
-    if (!locale) continue;
-    const [base, variant] = locale.toLowerCase().split(/[-_]/);
-    const code =
-      base === 'zh' && variant && ['hant', 'tw', 'hk', 'mo'].includes(variant) ? 'zh-Hant' : base;
-    if (supported(code)) return code;
-  }
-  return 'en';
+  return detectInitialLang();
 }
 
 export const HAN = /[一-鿿]/;
@@ -276,7 +301,9 @@ type AttrStampedElement = Element & Record<string, { src: string; out: string } 
 
 const I18N_SKIP: NodeFilter = {
   acceptNode: (n) =>
-    n.nodeName === 'SCRIPT' || n.nodeName === 'STYLE'
+    n.nodeName === 'SCRIPT' ||
+    n.nodeName === 'STYLE' ||
+    (n.nodeType === 1 && (n as Element).id === 'authGate')
       ? NodeFilter.FILTER_REJECT
       : NodeFilter.FILTER_ACCEPT,
 };
@@ -298,6 +325,7 @@ function trAttrs(el: Element): void {
 
 export function trNode(node: Node): void {
   if (node.nodeType === 3) {
+    if (node.parentElement?.closest('script,style,#authGate')) return;
     const v = node.nodeValue ?? '';
     const known = i18nSrc.get(node);
     if (known && v === known.out) return;
@@ -308,7 +336,7 @@ export function trNode(node: Node): void {
     if (out !== v) node.nodeValue = out;
   } else if (node.nodeType === 1) {
     const el = node as Element;
-    if (el.closest('script,style')) return;
+    if (el.closest('script,style,#authGate')) return;
     trAttrs(el);
     const w = document.createTreeWalker(
       el,
@@ -341,10 +369,15 @@ export function i18nWatch(): void {
   i18nObserver = new MutationObserver((list) => {
     for (const m of list) {
       if (m.type === 'characterData') trNode(m.target);
-      else if (m.type === 'attributes') trAttrs(m.target as Element);
-      else {
+      else if (m.type === 'attributes') {
+        const el = m.target as Element;
+        if (!el.closest('script,style,#authGate')) trAttrs(el);
+      } else {
         for (const n of m.addedNodes) {
-          if (n.nodeType === 3 || (n.nodeType === 1 && !(n as Element).closest?.('script,style'))) {
+          if (
+            n.nodeType === 3 ||
+            (n.nodeType === 1 && !(n as Element).closest?.('script,style,#authGate'))
+          ) {
             trNode(n);
           }
         }
@@ -385,7 +418,9 @@ export function i18nRestore(): void {
   }
 }
 
-export function setLang(code: LangCode, persist = true): void {
+let langReqSeq = 0;
+
+function applyLangSync(code: LangCode, persist = true): void {
   i18nObserver?.disconnect();
   i18nRestore();
   LANG = code;
@@ -405,5 +440,21 @@ export function setLang(code: LangCode, persist = true): void {
   document.dispatchEvent(new Event('langchange'));
 }
 
-export const LANG_ICON =
-  '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="3.5" width="12" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.6 12.6 8.5 6.3l2.9 6.3M6.6 10.5h3.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><rect x="9.5" y="8.5" width="12" height="12" rx="3" fill="#fffdf8" stroke="currentColor" stroke-width="1.5"/><text x="15.5" y="18.3" text-anchor="middle" font-size="8.6" font-weight="700" fill="currentColor" font-family="system-ui,sans-serif">文</text></svg>';
+export async function setLangAsync(code: LangCode, persist = true): Promise<void> {
+  const seq = ++langReqSeq;
+  await ensureLangLoaded(code);
+  if (seq !== langReqSeq) return;
+  applyLangSync(code, persist);
+}
+
+export function setLang(code: LangCode, persist = true): void {
+  const readyNow =
+    code === 'zh' ||
+    (!!I18N[code]?.ready && (code === 'zh-Hant' || code === 'en' || !!I18N.en?.ready));
+  if (readyNow) {
+    langReqSeq++;
+    applyLangSync(code, persist);
+    return;
+  }
+  void setLangAsync(code, persist);
+}

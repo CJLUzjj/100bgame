@@ -1969,24 +1969,58 @@ export interface HistoricalStageEntry {
   score: number;
 }
 
-export const HISTORICAL_TIERS: [number, HistoricalStageEntry][][] = Array.from(
-  { length: RARITIES.length },
-  () => [],
-);
-for (const [id] of HISTORICAL_ROWS) {
-  const identity = identityOf(id);
-  const ages = historicalAgeBoundaries(identity);
-  for (let i = 1; i < ages.length; i++) {
-    const start = ages[i - 1]!;
-    const span = ages[i]! - start;
-    const { tier, score } = snapshot(identity, start);
-    HISTORICAL_TIERS[tier]!.push([span / (identity.maxAge + 1), { identity, start, span, score }]);
+let _historicalTiers: [number, HistoricalStageEntry][][] | null = null;
+let _historicalTierMass: number[] | null = null;
+let _historicalScoreHistogram: number[] | null = null;
+
+function ensureHistoricalTiers(): [number, HistoricalStageEntry][][] {
+  if (_historicalTiers) return _historicalTiers;
+  const tiers: [number, HistoricalStageEntry][][] = Array.from(
+    { length: RARITIES.length },
+    () => [],
+  );
+  for (const [id] of HISTORICAL_ROWS) {
+    const identity = identityOf(id);
+    const ages = historicalAgeBoundaries(identity);
+    for (let i = 1; i < ages.length; i++) {
+      const start = ages[i - 1]!;
+      const span = ages[i]! - start;
+      const { tier, score } = snapshot(identity, start);
+      tiers[tier]!.push([span / (identity.maxAge + 1), { identity, start, span, score }]);
+    }
   }
+  _historicalTiers = tiers;
+  return tiers;
 }
 
-export const HISTORICAL_TIER_MASS = HISTORICAL_TIERS.map((pool) =>
-  pool.reduce((sum, [weight]) => sum + weight, 0),
-);
+export function getHistoricalTiers(): [number, HistoricalStageEntry][][] {
+  return ensureHistoricalTiers();
+}
+
+export function getHistoricalTierMass(): number[] {
+  if (!_historicalTierMass) {
+    _historicalTierMass = ensureHistoricalTiers().map((pool) =>
+      pool.reduce((sum, [weight]) => sum + weight, 0),
+    );
+  }
+  return _historicalTierMass;
+}
+
+function getHistoricalScoreHistogram(): number[] {
+  if (!_historicalScoreHistogram) {
+    const hist: number[] = [];
+    for (const [weight, { score }] of ensureHistoricalTiers().flat()) {
+      hist[score] = (hist[score] ?? 0) + weight;
+    }
+    _historicalScoreHistogram = hist;
+  }
+  return _historicalScoreHistogram;
+}
+
+export function warmHistoricalTiers(): void {
+  ensureHistoricalTiers();
+  getHistoricalScoreHistogram();
+}
 
 export function historicalStage(identity: Identity, age: number): string {
   let start = 0;
@@ -1998,19 +2032,16 @@ export const ORDINARY_POPULATION = TOTAL - HISTORICAL_ROWS.length;
 const HISTORICAL_LIFETIMES = HISTORICAL_ROWS.flatMap((row) =>
   row[7] === null ? [] : [Math.max(1, row[7] - row[4])],
 );
-const HISTORICAL_SCORE_HISTOGRAM: number[] = [];
-for (const [weight, { score }] of HISTORICAL_TIERS.flat()) {
-  HISTORICAL_SCORE_HISTOGRAM[score] = (HISTORICAL_SCORE_HISTOGRAM[score] ?? 0) + weight;
-}
 
 export function scorePlacement(score: number): PlacementStats {
   let above = 0;
   let below = 0;
   let tied = 0;
-  const length = Math.max(SCORE_HISTOGRAM.length, HISTORICAL_SCORE_HISTOGRAM.length);
+  const historicalScoreHistogram = getHistoricalScoreHistogram();
+  const length = Math.max(SCORE_HISTOGRAM.length, historicalScoreHistogram.length);
   for (let i = 0; i < length; i++) {
     const people =
-      (SCORE_HISTOGRAM[i] ?? 0) * ORDINARY_POPULATION + (HISTORICAL_SCORE_HISTOGRAM[i] ?? 0);
+      (SCORE_HISTOGRAM[i] ?? 0) * ORDINARY_POPULATION + (historicalScoreHistogram[i] ?? 0);
     if (i > score) above += people;
     else if (i < score) below += people;
     else tied = people;

@@ -1,35 +1,36 @@
 /**
- * 登录 / 注册 / 单机模式入口界面：
- * - 视觉贴合游戏「纸质人生档案 · 烫金编号 · 稀有度卡框 · 深紫漆器按钮」风格；
- * - 登录/注册卡片下方常驻「单机模式」入口，选择单机模式时与原有 localStorage 逻辑完全一致；
- * - 选择在线模式登录/注册后，自动从服务器 MongoDB 读取玩家存档（登录读档），并在游戏过程中同步状态、在登出/关闭页面/断线时由服务器持久化存档（下线存档）；
- * - 展示服务器分配的持久化自增玩家 UID。
+ * 登录 / 注册 / 单机模式入口界面（首屏独立轻壳）：
+ * - 零依赖游戏主逻辑与大数据包，打开网页瞬间即可弹出；
+ * - 后台静默预加载游戏主模块与按需语言包；
+ * - 若用户完成登录 / 注册 / 免密恢复或点击单机模式时游戏主包仍在加载，平滑展示带实时阶段与百分比的进度条，加载完成后无缝入场；
+ * - 视觉贴合游戏「纸质人生档案 · 烫金编号 · 稀有度卡框 · 深紫漆器按钮」风格。
  */
-import { LANG, LANG_ICON, LANGS, tr } from '../core/i18n';
-import { toHant } from '../core/names';
+import type { LangCode } from '../types';
 import {
-  playMode,
-  serializeSave,
-  setOnlineSyncHandler,
-  switchToOfflineSave,
-  switchToOnlineSave,
-} from '../core/save';
+  detectInitialLang,
+  isSupportedLang,
+  LANG_ICON,
+  LANG_KEY,
+  LANGS,
+  SHELL_I18N,
+} from '../core/langMeta';
 import { GameClient, GameClientError, type AuthSuccessPayload } from '../net/gameClient';
-import { sfx } from '../render/audio';
+import type {
+  BootProgressEvent,
+  BootStageKey,
+  GameLoaderController,
+  GameRuntimeBridge,
+} from './gameBridge';
 
 const TOKEN_KEY = 'archive-auth-token';
 const USER_KEY = 'archive-auth-user';
 const LAST_MODE_KEY = 'archive-auth-mode';
 const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
 
-type GateView = 'restoring' | 'login' | 'register' | 'account';
-
-export interface AuthBootHooks {
-  /** 当切换存档（在线读档 / 切回单机本地档）后刷新主界面所有视图 */
-  onSaveReloaded: () => void;
-  /** 打开语言选择弹窗 */
-  onOpenLanguageDialog: () => void;
-}
+type GateView = 'restoring' | 'loading' | 'login' | 'register' | 'account';
+type PendingEntry =
+  | { mode: 'offline' }
+  | { mode: 'online'; res: AuthSuccessPayload; isReconnect: boolean };
 
 const EN: Record<string, string> = {
   正在恢复云端档案: 'Restoring your cloud archive',
@@ -74,13 +75,83 @@ const EN: Record<string, string> = {
   '服务器开小差了，请稍后再试': 'Server error, please try again later',
   你的账号已在其他地方登录: 'Your account signed in from another device',
   输入有误: 'Invalid input',
+  '登录成功，正在进入档案馆': 'Signed in · Opening Archive',
+  正在进入单机档案馆: 'Opening Single-Player Archive',
+  '正在加载游戏核心资源…': 'Loading game core resources…',
+  '正在载入语言包…': 'Loading language pack…',
+  '正在初始化历史档案库…': 'Initializing archive engine…',
+  '正在准备 3D 卡包与画布…': 'Preparing 3D pack & canvas…',
+  '正在同步玩家存档…': 'Syncing player archive…',
+  '准备就绪，即将进入…': 'Ready · Entering Archive…',
+  '游戏资源加载失败，请检查网络后重试': 'Failed to load game resources. Check your network and retry.',
+  重新加载: 'Retry',
+  语言: 'Language',
 };
 
-function t(zh: string): string {
-  if (LANG === 'zh') return zh;
-  if (LANG === 'zh-Hant') return toHant(zh);
-  return EN[zh] ?? zh;
-}
+const ZH_HANT: Record<string, string> = {
+  正在恢复云端档案: '正在恢復雲端檔案',
+  登录: '登入',
+  注册: '註冊',
+  账号: '帳號',
+  密码: '密碼',
+  确认密码: '確認密碼',
+  玩家昵称: '玩家暱稱',
+  '3-20 位字母、数字或下划线': '3-20 位字母、數字或底線',
+  '至少 6 位字符': '至少 6 位字元',
+  再次输入密码: '再次輸入密碼',
+  '选填，默认与账号相同': '選填，預設與帳號相同',
+  进入档案馆: '進入檔案館',
+  创建档案: '建立檔案',
+  单机模式: '單機模式',
+  '无需联网 · 使用本地浏览器存档': '無需聯網 · 使用本地瀏覽器存檔',
+  或: '或',
+  在线档案: '線上檔案',
+  当前模式: '目前模式',
+  本地单机存档: '本地單機存檔',
+  云端自动存档: '雲端自動存檔',
+  欢迎回来: '歡迎回來',
+  返回游戏: '返回遊戲',
+  退出登录并保存: '登出並儲存',
+  切换在线账号: '切換線上帳號',
+  继续单机游玩: '繼續單機遊玩',
+  点击登录在线账号: '點擊登入線上帳號',
+  已连接: '已連線',
+  重连中: '重連中',
+  单机: '單機',
+  '账号需为 3-20 位字母、数字或下划线': '帳號需為 3-20 位字母、數字或底線',
+  '密码长度需为 6-64 位': '密碼長度需為 6-64 位',
+  两次输入的密码不一致: '兩次輸入的密碼不一致',
+  '玩家昵称最多 16 个字': '玩家暱稱最多 16 個字',
+  这个账号已被注册: '這個帳號已被註冊',
+  账号或密码错误: '帳號或密碼錯誤',
+  '尝试次数过多，请稍后再试': '嘗試次數過多，請稍後再試',
+  '登录已过期，请重新登录': '登入已過期，請重新登入',
+  '无法连接到服务器，请确认服务端与 MongoDB 已启动，或选择单机模式':
+    '無法連線到伺服器，請確認服務端與 MongoDB 已啟動，或選擇單機模式',
+  '服务器开小差了，请稍后再试': '伺服器開小差了，請稍後再試',
+  你的账号已在其他地方登录: '你的帳號已在其他地方登入',
+  输入有误: '輸入有誤',
+  '登录成功，正在进入档案馆': '登入成功，正在進入檔案館',
+  正在进入单机档案馆: '正在進入單機檔案館',
+  '正在加载游戏核心资源…': '正在載入遊戲核心資源…',
+  '正在载入语言包…': '正在載入語言包…',
+  '正在初始化历史档案库…': '正在初始化歷史檔案庫…',
+  '正在准备 3D 卡包与画布…': '正在準備 3D 卡包與畫布…',
+  '正在同步玩家存档…': '正在同步玩家存檔…',
+  '准备就绪，即将进入…': '準備就緒，即將進入…',
+  '游戏资源加载失败，请检查网络后重试': '遊戲資源載入失敗，請檢查網路後重試',
+  重新加载: '重新載入',
+  语言: '語言',
+};
+
+const STAGE_LABEL_ZH: Record<BootStageKey, string> = {
+  bundle: '正在加载游戏核心资源…',
+  lang: '正在载入语言包…',
+  world: '正在初始化历史档案库…',
+  render: '正在准备 3D 卡包与画布…',
+  sync: '正在同步玩家存档…',
+  ready: '准备就绪，即将进入…',
+};
 
 const esc = (s: string): string =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -119,29 +190,13 @@ const EMBLEM = `<div class="auth-emblem" aria-hidden="true">
   <span class="auth-mini-card UR"><i><b>UR</b></i></span>
 </div>`;
 
-function messageFor(err: unknown): string {
-  if (err instanceof GameClientError) {
-    switch (err.code) {
-      case 'USERNAME_TAKEN':
-        return t('这个账号已被注册');
-      case 'INVALID_CREDENTIALS':
-        return t('账号或密码错误');
-      case 'RATE_LIMITED':
-        return t('尝试次数过多，请稍后再试');
-      case 'INVALID_INPUT':
-        return t('输入有误');
-      case 'DISCONNECTED':
-      case 'TIMEOUT':
-        return t('无法连接到服务器，请确认服务端与 MongoDB 已启动，或选择单机模式');
-      default:
-        return t('服务器开小差了，请稍后再试');
-    }
-  }
-  return t('无法连接到服务器，请确认服务端与 MongoDB 已启动，或选择单机模式');
-}
-
-export function bootAuth(hooks: AuthBootHooks): void {
+export function bootAuth(loader: GameLoaderController): void {
   const client = new GameClient();
+  let currentLang: LangCode = detectInitialLang();
+  document.documentElement.lang = currentLang;
+
+  let bridge: GameRuntimeBridge | null = loader.getBridge();
+  let syncHandlerBound = false;
   let view: GateView = 'login';
   let notice = '';
   let busy = false;
@@ -149,6 +204,42 @@ export function bootAuth(hooks: AuthBootHooks): void {
   let reconnectDelay = 1200;
   let syncTimer: ReturnType<typeof setTimeout> | null = null;
   let hasUnsyncedChanges = false;
+  let authAttemptSeq = 0;
+
+  let pendingEntry: PendingEntry | null = null;
+  let loadError = '';
+  let latestProgress: BootProgressEvent = loader.getProgress();
+
+  function t(zh: string): string {
+    if (currentLang === 'zh') return zh;
+    if (currentLang === 'zh-Hant') return ZH_HANT[zh] ?? zh;
+    return EN[zh] ?? zh;
+  }
+
+  function playSfx(name: 'nav' | 'tick'): void {
+    bridge?.playSfx(name);
+  }
+
+  function messageFor(err: unknown): string {
+    if (err instanceof GameClientError) {
+      switch (err.code) {
+        case 'USERNAME_TAKEN':
+          return t('这个账号已被注册');
+        case 'INVALID_CREDENTIALS':
+          return t('账号或密码错误');
+        case 'RATE_LIMITED':
+          return t('尝试次数过多，请稍后再试');
+        case 'INVALID_INPUT':
+          return t('输入有误');
+        case 'DISCONNECTED':
+        case 'TIMEOUT':
+          return t('无法连接到服务器，请确认服务端与 MongoDB 已启动，或选择单机模式');
+        default:
+          return t('服务器开小差了，请稍后再试');
+      }
+    }
+    return t('无法连接到服务器，请确认服务端与 MongoDB 已启动，或选择单机模式');
+  }
 
   /* ---------------- 在线存档同步调度 ---------------- */
   function clearSyncTimer(): void {
@@ -163,8 +254,8 @@ export function bootAuth(hooks: AuthBootHooks): void {
     clearSyncTimer();
     syncTimer = setTimeout(() => {
       syncTimer = null;
-      if (playMode !== 'online' || client.state !== 'open' || !client.player) return;
-      const latest = serializeSave();
+      if (!bridge || bridge.getPlayMode() !== 'online' || client.state !== 'open' || !client.player) return;
+      const latest = bridge.serializeSave();
       void client
         .syncSave(latest)
         .then(() => {
@@ -177,21 +268,30 @@ export function bootAuth(hooks: AuthBootHooks): void {
     void snapshot;
   }
 
-  setOnlineSyncHandler(scheduleOnlineSync);
+  function bindBridge(readyBridge: GameRuntimeBridge): GameRuntimeBridge {
+    bridge = readyBridge;
+    if (!syncHandlerBound) {
+      syncHandlerBound = true;
+      readyBridge.setOnlineSyncHandler(scheduleOnlineSync);
+    }
+    return readyBridge;
+  }
+
+  if (bridge) bindBridge(bridge);
 
   // 浏览器标签页关闭、刷新或切换后台时立即投递最新存档帧，确保服务端断线时把最新进度写入 MongoDB
   const flushBeforeOffline = (): void => {
-    if (playMode !== 'online') return;
+    if (!bridge || bridge.getPlayMode() !== 'online') return;
     clearSyncTimer();
     if (client.state === 'open' && client.player) {
-      client.flushSaveImmediate(serializeSave());
+      client.flushSaveImmediate(bridge.serializeSave());
       hasUnsyncedChanges = false;
     }
   };
   window.addEventListener('pagehide', flushBeforeOffline);
   window.addEventListener('beforeunload', flushBeforeOffline);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && playMode === 'online' && hasUnsyncedChanges) {
+    if (document.hidden && bridge && bridge.getPlayMode() === 'online' && hasUnsyncedChanges) {
       flushBeforeOffline();
     }
   });
@@ -234,27 +334,61 @@ export function bootAuth(hooks: AuthBootHooks): void {
   const footLeft = document.querySelector('.foot-left');
   footLeft?.insertBefore(chip, footLeft.firstChild);
 
+  /* ---------------- 轻量语言弹窗（主游戏未加载完时兜底使用） ---------------- */
+  const shellDialog = document.getElementById('dialog') as HTMLDialogElement | null;
+  const shellDialogTitle = document.getElementById('dialogTitle');
+  const shellDialogBody = document.getElementById('dialogBody');
+
+  function openShellLanguageDialog(): void {
+    if (bridge) {
+      bridge.openLanguageDialog();
+      return;
+    }
+    if (!shellDialog || !shellDialogTitle || !shellDialogBody) return;
+    const meta = SHELL_I18N[currentLang] ?? SHELL_I18N.en;
+    shellDialogTitle.textContent = meta.langLabel;
+    shellDialogBody.innerHTML = `<div class="lang-list">${LANGS.map(
+      ([code, name]) =>
+        `<button type="button" class="lang-item${code === currentLang ? ' on' : ''}" data-lang="${code}" lang="${code}">${name}</button>`,
+    ).join('')}</div>`;
+    if (!shellDialog.open) shellDialog.showModal();
+  }
+
+  shellDialog?.addEventListener('click', (event) => {
+    if (bridge) return;
+    if (event.target === shellDialog) {
+      shellDialog.close();
+      return;
+    }
+    const b = (event.target as Element | null)?.closest<HTMLButtonElement>('[data-lang]');
+    if (!b || !b.dataset.lang) return;
+    const nextLang = b.dataset.lang as LangCode;
+    currentLang = nextLang;
+    document.documentElement.lang = nextLang;
+    local.set(LANG_KEY, nextLang);
+    shellDialog.close();
+    paintHeaderAndLang();
+    render();
+  });
+
   /* ---------------- 渲染 ---------------- */
   function paintHeaderAndLang(): void {
     const numEl = gate.querySelector<HTMLElement>('.number')!;
     const restEl = gate.querySelector<HTMLElement>('.rest')!;
     const tagEl = gate.querySelector<HTMLElement>('#authTagline')!;
-    if (LANG === 'zh' || LANG === 'zh-Hant') {
-      numEl.textContent = tr('1000亿');
-      restEl.textContent = tr('分之一');
-    } else {
-      numEl.innerHTML = '1 in&nbsp;';
-      restEl.textContent = '100 Billion';
-    }
-    tagEl.textContent = tr('从地球历史上的所有人类中抽一个！');
+    const meta = SHELL_I18N[currentLang] ?? SHELL_I18N.en;
+    numEl.textContent = meta.num;
+    restEl.textContent = meta.rest;
+    tagEl.textContent = meta.tagline;
     authLangBtn.innerHTML =
-      LANG_ICON + `<span>${esc(LANGS.find(([c]) => c === LANG)?.[1] ?? '')}</span>`;
-    authLangBtn.setAttribute('aria-label', tr('语言'));
+      LANG_ICON + `<span>${esc(LANGS.find(([c]) => c === currentLang)?.[1] ?? '')}</span>`;
+    authLangBtn.setAttribute('aria-label', meta.langLabel);
   }
 
   function paintChip(): void {
-    const isOnline = playMode === 'online' && !!client.player;
-    const reconnecting = playMode === 'online' && (!!reconnectTimer || client.state !== 'open');
+    const isOnline = bridge?.getPlayMode() === 'online' && !!client.player;
+    const reconnecting =
+      bridge?.getPlayMode() === 'online' && (!!reconnectTimer || client.state !== 'open');
     chip.classList.toggle('signed', isOnline);
     chip.classList.toggle('reconnecting', reconnecting);
     if (isOnline && client.player) {
@@ -293,6 +427,18 @@ export function bootAuth(hooks: AuthBootHooks): void {
 </button>`;
   }
 
+  function updateProgressDom(ev: BootProgressEvent): void {
+    const pct = Math.max(0, Math.min(100, Math.round(ev.percent)));
+    const fill = card.querySelector<HTMLElement>('.auth-progress-fill');
+    const pctEl = card.querySelector<HTMLElement>('.auth-loading-pct');
+    const subEl = card.querySelector<HTMLElement>('.auth-loading-sub');
+    const track = card.querySelector<HTMLElement>('.auth-progress-track');
+    if (fill) fill.style.width = `${pct}%`;
+    if (pctEl) pctEl.textContent = `${pct}%`;
+    if (subEl) subEl.textContent = t(STAGE_LABEL_ZH[ev.stage]);
+    if (track) track.setAttribute('aria-valuenow', String(pct));
+  }
+
   function render(): void {
     card.dataset.mode = view;
     if (view === 'restoring') {
@@ -300,8 +446,35 @@ export function bootAuth(hooks: AuthBootHooks): void {
   <i class="auth-spinner" aria-hidden="true"></i>
   <p class="auth-status-title">${esc(t('正在恢复云端档案'))}<span class="auth-dots" aria-hidden="true"><i></i><i></i><i></i></span></p>
 </div>`;
+    } else if (view === 'loading') {
+      const pct = Math.max(0, Math.min(100, Math.round(latestProgress.percent)));
+      const titleText =
+        pendingEntry?.mode === 'online'
+          ? t('登录成功，正在进入档案馆')
+          : t('正在进入单机档案馆');
+      const stageText = t(STAGE_LABEL_ZH[latestProgress.stage]);
+      card.innerHTML = `<div class="auth-loading">
+  <div class="auth-loading-head">
+    <p class="auth-loading-title">${esc(titleText)}</p>
+    <span class="auth-loading-pct">${pct}%</span>
+  </div>
+  <div class="auth-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}">
+    <div class="auth-progress-fill" style="width:${pct}%"></div>
+  </div>
+  <p class="auth-loading-sub">${esc(stageText)}</p>
+  ${
+    loadError
+      ? `<p class="auth-loading-error" role="alert">${esc(loadError)}</p>
+<button type="button" class="primary auth-loading-retry" data-act="retry-load">
+  <span class="lead" aria-hidden="true">✦</span>
+  <span>${esc(t('重新加载'))}</span>
+  <span class="arrow" aria-hidden="true">${ARROW_ICON}</span>
+</button>`
+      : ''
+  }
+</div>`;
     } else if (view === 'account') {
-      const isOnline = playMode === 'online' && !!client.player;
+      const isOnline = bridge?.getPlayMode() === 'online' && !!client.player;
       if (isOnline && client.player) {
         const name = client.player.name;
         const uid = client.player.uid;
@@ -432,11 +605,75 @@ export function bootAuth(hooks: AuthBootHooks): void {
     }
   }
 
+  /* ---------------- 订阅后台加载进度 ---------------- */
+  loader.onProgress((ev) => {
+    latestProgress = ev;
+    if (view === 'loading' && !loadError) {
+      updateProgressDom(ev);
+    }
+  });
+
+  /* ---------------- 应用入场模式（若游戏未加载完则展示进度条等待） ---------------- */
+  function commitEntry(readyBridge: GameRuntimeBridge, entry: PendingEntry): void {
+    bindBridge(readyBridge);
+    if (entry.mode === 'offline') {
+      readyBridge.switchToOfflineSave();
+      readyBridge.onSaveReloaded();
+      hideGate();
+      return;
+    }
+
+    const { res, isReconnect } = entry;
+    if (isReconnect && readyBridge.getPlayMode() === 'online' && hasUnsyncedChanges) {
+      // 断线短暂重连期间若玩家本地产生了新进度，立即向服务器补发同步
+      void client.syncSave(readyBridge.serializeSave()).then(() => {
+        hasUnsyncedChanges = false;
+      });
+    } else {
+      // 登录时读档：用服务端从 MongoDB 读取的存档刷新本地运行时
+      const isNewAccount = readyBridge.switchToOnlineSave(res.player.saveData);
+      readyBridge.onSaveReloaded();
+      if (isNewAccount) {
+        // 新注册账号将初始化后的初始存档同步到服务端会话内存，保证下线即可落盘
+        void client.syncSave(readyBridge.serializeSave()).catch(() => undefined);
+      }
+    }
+    hideGate();
+  }
+
+  async function finalizeEntry(entry: PendingEntry): Promise<void> {
+    pendingEntry = entry;
+    loadError = '';
+
+    const readyNow = loader.getBridge();
+    if (readyNow) {
+      commitEntry(readyNow, entry);
+      return;
+    }
+
+    // 登录/单机选择完成但主包尚未加载完：切换到进度条视图平滑等待
+    latestProgress = loader.getProgress();
+    showGate('loading');
+    try {
+      const readyBridge = await loader.ensureReady();
+      // 若等待期间用户未切走，则完成同步并进入游戏
+      if (pendingEntry !== entry) return;
+      latestProgress = { percent: 98, stage: 'sync' };
+      updateProgressDom(latestProgress);
+      commitEntry(readyBridge, entry);
+    } catch {
+      if (pendingEntry !== entry) return;
+      loadError = t('游戏资源加载失败，请检查网络后重试');
+      render();
+    }
+  }
+
   /* ---------------- 模式切换与网络流程 ---------------- */
 
   /** 进入单机模式：完全沿用本地 localStorage 存档逻辑 */
   function enterSinglePlayerMode(): void {
-    sfx('nav');
+    authAttemptSeq++;
+    playSfx('nav');
     stopReconnect();
     clearSyncTimer();
     hasUnsyncedChanges = false;
@@ -444,9 +681,7 @@ export function bootAuth(hooks: AuthBootHooks): void {
     if (client.state === 'open' && !client.player) {
       client.close();
     }
-    switchToOfflineSave();
-    hooks.onSaveReloaded();
-    hideGate();
+    void finalizeEntry({ mode: 'offline' });
   }
 
   /** 登录/注册/恢复凭证成功：载入云端存档并进入在线模式 */
@@ -456,22 +691,7 @@ export function bootAuth(hooks: AuthBootHooks): void {
     local.set(LAST_MODE_KEY, 'online');
     reconnectDelay = 1200;
     stopReconnect();
-
-    if (isReconnect && playMode === 'online' && hasUnsyncedChanges) {
-      // 断线短暂重连期间若玩家本地产生了新进度，立即向服务器补发同步
-      void client.syncSave(serializeSave()).then(() => {
-        hasUnsyncedChanges = false;
-      });
-    } else {
-      // 登录时读档：用服务端从 MongoDB 读取的存档刷新本地运行时
-      const isNewAccount = switchToOnlineSave(res.player.saveData);
-      hooks.onSaveReloaded();
-      if (isNewAccount) {
-        // 新注册账号将初始化后的初始存档同步到服务端会话内存，保证下线即可落盘
-        void client.syncSave(serializeSave()).catch(() => undefined);
-      }
-    }
-    hideGate();
+    void finalizeEntry({ mode: 'online', res, isReconnect });
   }
 
   async function ensureConnected(): Promise<void> {
@@ -505,16 +725,19 @@ export function bootAuth(hooks: AuthBootHooks): void {
       }
     }
 
+    const seq = ++authAttemptSeq;
     setBusy(true);
     try {
       await ensureConnected();
       const res = reg
         ? await client.register(username, password, playerName)
         : await client.login(username, password);
-      sfx('nav');
+      if (seq !== authAttemptSeq) return;
+      playSfx('nav');
       setBusy(false);
       applyOnlineAuth(res, false);
     } catch (err) {
+      if (seq !== authAttemptSeq) return;
       setBusy(false);
       flashError(messageFor(err));
     }
@@ -526,7 +749,8 @@ export function bootAuth(hooks: AuthBootHooks): void {
     setBusy(true);
     stopReconnect();
     clearSyncTimer();
-    const finalSnapshot = playMode === 'online' ? serializeSave() : undefined;
+    const finalSnapshot =
+      bridge && bridge.getPlayMode() === 'online' ? bridge.serializeSave() : undefined;
     try {
       if (client.state === 'open' && client.player) {
         await client.logout(finalSnapshot);
@@ -537,21 +761,23 @@ export function bootAuth(hooks: AuthBootHooks): void {
     hasUnsyncedChanges = false;
     local.set(TOKEN_KEY, null);
     local.set(LAST_MODE_KEY, null);
-    switchToOfflineSave();
-    hooks.onSaveReloaded();
+    if (bridge) {
+      bridge.switchToOfflineSave();
+      bridge.onSaveReloaded();
+    }
     setBusy(false);
     showGate('login');
   }
 
   function scheduleReconnect(): void {
-    if (reconnectTimer !== null || playMode !== 'online') return;
+    if (reconnectTimer !== null || bridge?.getPlayMode() !== 'online') return;
     reconnectTimer = setTimeout(async () => {
       reconnectTimer = null;
-      if (playMode !== 'online') return;
+      if (bridge?.getPlayMode() !== 'online') return;
       const token = local.get(TOKEN_KEY);
       if (!token) {
-        switchToOfflineSave();
-        hooks.onSaveReloaded();
+        bridge.switchToOfflineSave();
+        bridge.onSaveReloaded();
         showGate('login', t('登录已过期，请重新登录'));
         return;
       }
@@ -562,8 +788,8 @@ export function bootAuth(hooks: AuthBootHooks): void {
       } catch (err) {
         if (err instanceof GameClientError && err.code === 'INVALID_CREDENTIALS') {
           local.set(TOKEN_KEY, null);
-          switchToOfflineSave();
-          hooks.onSaveReloaded();
+          bridge?.switchToOfflineSave();
+          bridge?.onSaveReloaded();
           showGate('login', t('登录已过期，请重新登录'));
           return;
         }
@@ -580,15 +806,17 @@ export function bootAuth(hooks: AuthBootHooks): void {
     clearSyncTimer();
     hasUnsyncedChanges = false;
     local.set(TOKEN_KEY, null);
-    switchToOfflineSave();
-    hooks.onSaveReloaded();
+    if (bridge) {
+      bridge.switchToOfflineSave();
+      bridge.onSaveReloaded();
+    }
     showGate('login', t('你的账号已在其他地方登录'));
   });
 
   client.onClose((code) => {
     paintChip();
     if (code === 4001) return; // 已被顶下线
-    if (playMode === 'online' && local.get(TOKEN_KEY)) {
+    if (bridge?.getPlayMode() === 'online' && local.get(TOKEN_KEY)) {
       scheduleReconnect();
     }
   });
@@ -597,15 +825,18 @@ export function bootAuth(hooks: AuthBootHooks): void {
     paintHeaderAndLang();
     const savedToken = local.get(TOKEN_KEY);
     const lastMode = local.get(LAST_MODE_KEY);
-    // 若上次处于在线登录态且存有免密凭证（如在线游玩时刷新页面），自动恢复登录并从 MongoDB 读档
+    // 若上次处于在线登录态且存有免密凭证（如在线游玩时刷新页面），自动恢复登录并与后台预加载并行执行
     if (savedToken && lastMode === 'online') {
+      const seq = ++authAttemptSeq;
       showGate('restoring');
       try {
         await ensureConnected();
         const res = await client.resume(savedToken);
+        if (seq !== authAttemptSeq) return;
         applyOnlineAuth(res, false);
         return;
       } catch (err) {
+        if (seq !== authAttemptSeq) return;
         if (err instanceof GameClientError && err.code === 'INVALID_CREDENTIALS') {
           local.set(TOKEN_KEY, null);
           setView('login', t('登录已过期，请重新登录'));
@@ -615,7 +846,7 @@ export function bootAuth(hooks: AuthBootHooks): void {
         return;
       }
     }
-    // 默认展示登录/注册界面 + 下方单机模式按钮
+    // 默认立即展示登录/注册界面 + 下方单机模式按钮
     showGate('login');
   }
 
@@ -632,10 +863,14 @@ export function bootAuth(hooks: AuthBootHooks): void {
       enterSinglePlayerMode();
       return;
     }
+    if (target.dataset.act === 'retry-load') {
+      if (pendingEntry) void finalizeEntry(pendingEntry);
+      return;
+    }
     if (busy) return;
     const tab = target.dataset.tab as 'login' | 'register' | undefined;
     if (tab && tab !== view) {
-      sfx('tick');
+      playSfx('tick');
       setView(tab);
       const first = card.querySelector<HTMLInputElement>('#authUser');
       requestAnimationFrame(() => first?.focus({ preventScroll: true }));
@@ -643,23 +878,23 @@ export function bootAuth(hooks: AuthBootHooks): void {
     }
     switch (target.dataset.act) {
       case 'close':
-        sfx('nav');
+        playSfx('nav');
         hideGate();
         break;
       case 'goto-login':
-        sfx('nav');
+        playSfx('nav');
         setView('login');
         break;
       case 'logout':
-        sfx('nav');
+        playSfx('nav');
         void logoutOnline();
         break;
     }
   });
 
   authLangBtn.addEventListener('click', () => {
-    sfx('nav');
-    hooks.onOpenLanguageDialog();
+    playSfx('nav');
+    openShellLanguageDialog();
   });
 
   gate.addEventListener('keydown', (ev) => {
@@ -669,11 +904,15 @@ export function bootAuth(hooks: AuthBootHooks): void {
   });
 
   chip.addEventListener('click', () => {
-    sfx('nav');
+    playSfx('nav');
     showGate('account');
   });
 
   document.addEventListener('langchange', () => {
+    const docLang = document.documentElement.lang;
+    const nextLang = isSupportedLang(docLang) ? docLang : detectInitialLang();
+    if (nextLang === currentLang) return;
+    currentLang = nextLang;
     paintHeaderAndLang();
     if (!gate.hidden) render();
     else paintChip();

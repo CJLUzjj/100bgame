@@ -20,8 +20,8 @@ import {
   GIFT_MULT,
   GIFT_OFFSET,
   giftSlotAt,
+  getHistoricalTiers,
   HISTORICAL_ROWS,
-  HISTORICAL_TIERS,
   historicalById,
   identityOf,
   INNATE_RANK_SOURCES,
@@ -195,8 +195,9 @@ interface FamousPoolPerson {
 
 function famousPackPool(tiers: number[], groups: number[] | null): FamousPoolPerson[] {
   const people = new Map<number, FamousPoolPerson>();
+  const historicalTiers = getHistoricalTiers();
   for (const tier of tiers) {
-    for (const [, { identity, start, span }] of HISTORICAL_TIERS[tier]!) {
+    for (const [, { identity, start, span }] of historicalTiers[tier]!) {
       if (
         retiredHistoricalIds.has(identity.id) ||
         (groups && !groups.includes(birthGroup(identity)))
@@ -256,11 +257,15 @@ export function ownedHistoricalStages(keys: string[]): Set<string> {
   return new Set(Array.isArray(keys) ? keys.filter(validKey) : []);
 }
 
-const FAMOUS_UR_SHARE = (() => {
-  const famous = new Set(HISTORICAL_TIERS[4]!.map(([, e]) => e.identity.id)).size;
-  const ordinary = GIFT_BLOCKS.filter(([t]) => t === 4).reduce((s, b) => s + b[2], 0);
-  return famous / (famous + ordinary);
-})();
+let _famousUrShare: number | null = null;
+function getFamousUrShare(): number {
+  if (_famousUrShare === null) {
+    const famous = new Set(getHistoricalTiers()[4]!.map(([, e]) => e.identity.id)).size;
+    const ordinary = GIFT_BLOCKS.filter(([t]) => t === 4).reduce((s, b) => s + b[2], 0);
+    _famousUrShare = famous / (famous + ordinary);
+  }
+  return _famousUrShare;
+}
 
 export function drawNamedCandidate(
   tier: number,
@@ -268,14 +273,15 @@ export function drawNamedCandidate(
   owned: Set<string> = new Set(),
   groups: number[] | null = null,
 ): PersonSnapshot | null {
-  if (!weights[tier] || !HISTORICAL_TIERS[tier]?.length) return null;
+  const historicalTiers = getHistoricalTiers();
+  if (!weights[tier] || !historicalTiers[tier]?.length) return null;
   if (
     Math.random() >=
-    (tier < 4 ? [0, 0.00002, 0.002, 0.05][tier]! : Math.min(1, FAMOUS_UR_SHARE * 10))
+    (tier < 4 ? [0, 0.00002, 0.002, 0.05][tier]! : Math.min(1, getFamousUrShare() * 10))
   ) {
     return null;
   }
-  const pool = HISTORICAL_TIERS[tier]!.filter(
+  const pool = historicalTiers[tier]!.filter(
     ([, entry]) => !groups || groups.includes(birthGroup(entry.identity)),
   );
   if (!pool.length) return null;
@@ -354,7 +360,7 @@ export function drawPityUR(
   groups: number[] | null = null,
   accepts: (person: PersonSnapshot) => boolean = () => true,
 ): PersonSnapshot {
-  const pool = HISTORICAL_TIERS[4]!;
+  const pool = getHistoricalTiers()[4]!;
   const offset = Math.floor(Math.random() * pool.length);
   let fallback: PersonSnapshot | null = null;
   for (let n = 0; n < pool.length; n++) {
@@ -591,8 +597,9 @@ export function drawDramaticPack(
       REGIONAL_RESERVES[tier]!.flatMap((lists, g) => (!groups || groups.includes(g) ? lists.flat() : [])),
     );
   }
-  if (!reserve.length && HISTORICAL_TIERS[tier]!.length) {
-    const pool = HISTORICAL_TIERS[tier]!.filter(
+  const historicalTiers = getHistoricalTiers();
+  if (!reserve.length && historicalTiers[tier]!.length) {
+    const pool = historicalTiers[tier]!.filter(
       ([, e]) => !groups || groups.includes(birthGroup(e.identity)),
     );
     if (pool.length) {
