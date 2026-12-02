@@ -30,6 +30,7 @@ import {
   type TowerSaveState,
 } from '../core/tower';
 import { portrait } from '../render/portrait';
+import { mountBattlePlayer, type BattlePlayerHandle } from './battlePlayer';
 
 export interface TowerControllerDeps {
   container: HTMLElement;
@@ -81,7 +82,29 @@ export function createTowerController(deps: TowerControllerDeps): TowerControlle
   let rankError = '';
   let selectedTactic: BattleTacticId = 'focus_fame';
   let pendingReport: { report: BattleReport; won: boolean; coinsGained: number; nodeTitle: string } | null = null;
+  let battlePlayer: BattlePlayerHandle | null = null;
+  let climbAnim: { from: number; to: number } | null = null;
+  let climbTimer: ReturnType<typeof setTimeout> | 0 = 0;
   let noticeText = '';
+
+  function destroyBattlePlayer(): void {
+    if (battlePlayer) {
+      battlePlayer.destroy();
+      battlePlayer = null;
+    }
+  }
+
+  function triggerClimbAnimation(fromFloor: number, toFloor: number): void {
+    if (toFloor <= fromFloor) return;
+    if (climbTimer) clearTimeout(climbTimer);
+    climbAnim = { from: fromFloor, to: toFloor };
+    climbTimer = setTimeout(() => {
+      climbTimer = 0;
+      climbAnim = null;
+      const el = container.querySelector('.tower-climb-banner');
+      el?.classList.add('is-done');
+    }, 950);
+  }
 
   const OFFLINE_CLIMBERS: Omit<TowerLeaderboardEntryDTO, 'rank'>[] = [
     { uid: 0, name: '星海观测者', lv: 18, bestFloor: 35, totalWins: 42, bossesDefeated: 3 },
@@ -323,43 +346,6 @@ export function createTowerController(deps: TowerControllerDeps): TowerControlle
     `;
   }
 
-  function renderBattleReplay(run: TowerRunState): string {
-    if (!pendingReport) return '';
-    const { report, won, coinsGained, nodeTitle } = pendingReport;
-    const myUnits = report.summaries.filter((s) => s.side === 'A');
-    const keyLogs = report.events
-      .filter((e) => e.type === 'skill' || e.type === 'death' || e.type === 'wish' || e.type === 'end')
-      .slice(-8);
-
-    return `
-      <div class="tower-panel">
-        <div class="tower-result-banner ${won ? 'win' : 'loss'}">
-          <h3>${won ? '🏆 战斗胜利！' : '💀 战斗失利'} · 第 ${run.floor} 层【${esc(nodeTitle)}】</h3>
-          <p>共激战 ${report.rounds} 回合 ${won ? `· 获得 ${coinsGained} 时空币` : ''}</p>
-        </div>
-        <div class="tower-summary-list">
-          ${myUnits
-            .map(
-              (u) => `
-            <div class="tower-summary-row ${u.alive ? '' : 'dead'}">
-              <span>${esc(u.displayName)}</span>
-              <span>伤害 ${u.damageDealt} · 治疗 ${u.healingDone}</span>
-              <span>${u.alive ? `剩余 ${u.hpLeft}/${u.maxHp}` : '阵亡'}</span>
-            </div>
-          `,
-            )
-            .join('')}
-        </div>
-        <div class="tower-battle-log">
-          ${keyLogs.map((e) => `<div>[R${e.round}] ${esc(e.text)}</div>`).join('')}
-        </div>
-        <div class="tower-actions-center">
-          <button type="button" class="pvp-btn primary" data-tower-action="confirm-report">继续</button>
-        </div>
-      </div>
-    `;
-  }
-
   function renderMapPhase(run: TowerRunState): string {
     const tactics = pickTacticChoices(run.runSeed + run.floor);
     if (!tactics.some((t) => t.id === selectedTactic)) {
@@ -509,6 +495,7 @@ export function createTowerController(deps: TowerControllerDeps): TowerControlle
   }
 
   function render(): void {
+    destroyBattlePlayer();
     const ts = ensureTowerSave();
     const run = ts.activeRun;
 
@@ -519,7 +506,7 @@ export function createTowerController(deps: TowerControllerDeps): TowerControlle
 
     let bodyHtml = '';
     if (pendingReport) {
-      bodyHtml = renderBattleReplay(run);
+      bodyHtml = '<div id="towerBattleHost"></div>';
     } else if (run.pendingPhase === 'reward') {
       bodyHtml = renderRewardPhase(run);
     } else if (run.pendingPhase === 'camp') {
@@ -534,6 +521,15 @@ export function createTowerController(deps: TowerControllerDeps): TowerControlle
       bodyHtml = renderMapPhase(run);
     }
 
+    const climbHtml = climbAnim
+      ? `<div class="tower-climb-banner">
+           <span class="tower-climb-step">第 ${climbAnim.from} 层</span>
+           <span class="tower-climb-arrow">▲ 攀登中 ▲</span>
+           <span class="tower-climb-step is-next">第 ${climbAnim.to} 层</span>
+           <div class="tower-climb-bar"><i></i></div>
+         </div>`
+      : '';
+
     container.innerHTML = `
       <div class="tower-wrap">
         <div class="pvp-head">
@@ -543,11 +539,37 @@ export function createTowerController(deps: TowerControllerDeps): TowerControlle
           </div>
           <button type="button" class="pvp-btn" data-tower-action="abandon-run">放弃本轮</button>
         </div>
+        ${climbHtml}
         ${noticeText ? `<div class="tower-notice">${esc(noticeText)}</div>` : ''}
         ${renderRelicBar(run)}
         ${bodyHtml}
       </div>
     `;
+
+    if (pendingReport) {
+      const host = container.querySelector<HTMLElement>('#towerBattleHost');
+      if (host) {
+        const rep = pendingReport;
+        battlePlayer = mountBattlePlayer({
+          container: host,
+          report: rep.report,
+          sideALabel: '远征小队（我方）',
+          sideBLabel: `第 ${run.floor} 层 · ${rep.nodeTitle}`,
+          titleText: rep.won ? `🏆 第 ${run.floor} 层【${rep.nodeTitle}】胜利！` : `💀 止步于第 ${run.floor} 层`,
+          subtitleText: rep.won ? `获得 ${rep.coinsGained} 时空币` : '挑战失败',
+          continueLabel: rep.won ? '选择战后奖励 →' : '查看结算',
+          sfx,
+          nameOf,
+          onContinue() {
+            pendingReport = null;
+            persist();
+            render();
+          },
+        });
+      }
+      return;
+    }
+
     mountPortraits();
   }
 
@@ -614,7 +636,9 @@ export function createTowerController(deps: TowerControllerDeps): TowerControlle
         render();
       } else if (act === 'leave-shop' && run) {
         sfx('nav');
+        const prev = run.floor;
         advanceTowerFloor(run);
+        triggerClimbAnimation(prev, run.floor);
         persist();
         render();
       } else if (act === 'refresh-rank') {
@@ -683,7 +707,9 @@ export function createTowerController(deps: TowerControllerDeps): TowerControlle
     const rewardBtn = target.closest<HTMLElement>('[data-tower-reward]');
     if (rewardBtn) {
       sfx('flip');
+      const prev = run.floor;
       applyRewardChoice(run, rewardBtn.dataset.towerReward!);
+      triggerClimbAnimation(prev, run.floor);
       persist();
       render();
       return;
@@ -692,10 +718,12 @@ export function createTowerController(deps: TowerControllerDeps): TowerControlle
     const campBtn = target.closest<HTMLElement>('[data-tower-camp]');
     if (campBtn) {
       sfx('tick');
+      const prev = run.floor;
       applyCampChoice(
         run,
         campBtn.dataset.towerCamp as 'heal_all' | 'revive_one' | 'rest_fatigue',
       );
+      triggerClimbAnimation(prev, run.floor);
       persist();
       render();
       return;
@@ -704,7 +732,9 @@ export function createTowerController(deps: TowerControllerDeps): TowerControlle
     const eventBtn = target.closest<HTMLElement>('[data-tower-event]');
     if (eventBtn) {
       sfx('tick');
+      const prev = run.floor;
       noticeText = applyEventChoice(run, eventBtn.dataset.towerEvent!);
+      triggerClimbAnimation(prev, run.floor);
       persist();
       render();
       return;
