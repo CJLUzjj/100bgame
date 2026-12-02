@@ -23,24 +23,15 @@ void main(){
   gl_Position=vec4(q.x*4.333/uAspect,q.y*4.333,-q.z*.3,w);
 }`;
 
-export const PACK_FS = `
-precision highp float;
-uniform sampler2D uTex,uTexB,uTexE;uniform mat3 uM;uniform float uTear,uPass,uTime,uAlpha,uSpin;uniform vec3 uGlow;
+export const PACK_FS = /* @__PURE__ */ (() => {
+  const prec = mobileRender ? 'mediump' : 'highp';
+  return `
+precision ${prec} float;
+uniform sampler2D uTex,uTexB,uTexE,uTexN;uniform highp mat3 uM;uniform highp float uTear,uPass;uniform float uTime,uAlpha,uSpin;uniform vec3 uGlow;
 varying vec2 vUV;varying float vSide,vTheta;
 const float HH=1.4423;const float V0=.118;
 float tri(float x){return abs(fract(x)-.5)*2.;}
-float pillow(vec2 uv){float x=abs(uv.x*2.-1.);float fu=pow(max(1.-x*x*x,0.),.7);float gv=smoothstep(.085,.22,uv.y)*smoothstep(.915,.78,uv.y);return .17*fu*gv+.004;}
 vec2 globe(vec2 uv){return (vec2(uv.x*2.-1.,(1.-2.*uv.y)*HH)-vec2(0.,.2))/.46;}
-float height(vec2 uv,float side){
-  float h=pillow(uv);
-  float seal=1.-smoothstep(.083,.092,uv.y)*smoothstep(.917,.908,uv.y);
-  h+=seal*.0055*sin(uv.x*276.46);
-  float dS=min(abs(uv.y-.09),abs(uv.y-.91));
-  h+=(1.-seal)*.0024*sin(uv.x*58.+sin(uv.y*9.)*1.6)*exp(-dS*11.);
-  h+=.0035*sin(uv.x*7.+uv.y*5.+sin(uv.y*11.)*2.);
-  if(side>0.&&uSpin>-1500.){float r2=dot(globe(uv),globe(uv));if(r2<1.)h+=.21*sqrt(1.-r2);}
-  return h;
-}
 void main(){
   vec2 uv=vUV;
   float zz=.011*tri(uv.x*26.);
@@ -48,10 +39,9 @@ void main(){
   float jag=V0+.008*(tri(uv.x*23.7)-.5)+.005*(tri(uv.x*61.3+.3)-.5);
   bool strip=uv.y<jag;
   if(uPass<.5){if(strip&&uv.x<uTear)discard;}else{if(!strip||uv.x>uTear)discard;}
-  float e=.0022;
-  float hx=(height(uv+vec2(e,0.),vSide)-height(uv-vec2(e,0.),vSide))/(4.*e);
-  float hy=-(height(uv+vec2(0.,e),vSide)-height(uv-vec2(0.,e),vSide))/(4.*e*HH);
-  vec3 N=normalize(vec3(-hx,-hy,1.));
+  vec4 nm=texture2D(uTexN,uv);
+  vec2 nxy=(vSide>0.&&uSpin>-1500.?nm.ba:nm.rg)*2.-1.;
+  vec3 N=vec3(nxy,sqrt(max(.001,1.-dot(nxy,nxy))));
   if(uPass>.5){float c=cos(vTheta),s=sin(vTheta);N.xy=vec2(N.x*c+N.y*s,-N.x*s+N.y*c);}
   if(vSide<0.)N=-N;
   vec3 Nw=normalize(uM*N);
@@ -68,7 +58,7 @@ void main(){
   if(vSide>0.){
     vec2 e=globe(uv);float r=length(e);
     if(r<1.&&uSpin>-500.){
-      vec3 n=vec3(e,sqrt(1.-r*r));
+      vec3 n=vec3(e,sqrt(max(0.,1.-r*r)));
       vec3 t=vec3(n.x*.917-n.y*.399,n.x*.399+n.y*.917,n.z);
       float a=uSpin<-9.?uTime*.2+1.9:uSpin+.32*sin(uTime*.35);
       vec3 q=vec3(t.x*cos(a)+t.z*sin(a),t.y,-t.x*sin(a)+t.z*cos(a));
@@ -86,6 +76,123 @@ void main(){
   col=mix(col,vec3(.96,.95,1.),edge*.85);
   gl_FragColor=vec4(col*uAlpha,uAlpha);
 }`;
+})();
+
+const NORMAL_MAP_SIZE = 256;
+let cachedPackNormalMap: Uint8Array | null = null;
+
+function getPackNormalMap(): Uint8Array {
+  if (cachedPackNormalMap) return cachedPackNormalMap;
+  const N = NORMAL_MAP_SIZE;
+  const HH = 1.4423;
+  const e = 0.0022;
+  const smoothstep = (e0: number, e1: number, x: number): number => {
+    const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+  const prepU = (u: number) => {
+    const x = Math.abs(u * 2 - 1);
+    const gx = (u * 2 - 1) / 0.46;
+    return {
+      fu: Math.pow(Math.max(1 - x * x * x, 0), 0.7),
+      sin276: 0.0055 * Math.sin(u * 276.46),
+      u58: u * 58,
+      u7: u * 7,
+      gx2: gx * gx,
+    };
+  };
+  const prepV = (v: number) => {
+    const seal = 1 - smoothstep(0.083, 0.092, v) * smoothstep(0.917, 0.908, v);
+    const dS = Math.min(Math.abs(v - 0.09), Math.abs(v - 0.91));
+    const gy = ((1 - 2 * v) * HH - 0.2) / 0.46;
+    return {
+      gv: smoothstep(0.085, 0.22, v) * smoothstep(0.915, 0.78, v),
+      seal,
+      wrinkleAmp: (1 - seal) * 0.0024 * Math.exp(-dS * 11),
+      sinV9: Math.sin(v * 9) * 1.6,
+      v5Sin11: v * 5 + Math.sin(v * 11) * 2,
+      gy2: gy * gy,
+    };
+  };
+  type US = ReturnType<typeof prepU>;
+  type VS = ReturnType<typeof prepV>;
+  const uC: US[] = new Array(N);
+  const uP: US[] = new Array(N);
+  const uM: US[] = new Array(N);
+  const vC: VS[] = new Array(N);
+  const vP: VS[] = new Array(N);
+  const vM: VS[] = new Array(N);
+  for (let i = 0; i < N; i++) {
+    const c = (i + 0.5) / N;
+    uC[i] = prepU(c);
+    uP[i] = prepU(c + e);
+    uM[i] = prepU(c - e);
+    vC[i] = prepV(c);
+    vP[i] = prepV(c + e);
+    vM[i] = prepV(c - e);
+  }
+  const hAt = (U: US, V: VS): [number, number] => {
+    const base =
+      0.17 * U.fu * V.gv +
+      0.004 +
+      V.seal * U.sin276 +
+      V.wrinkleAmp * Math.sin(U.u58 + V.sinV9) +
+      0.0035 * Math.sin(U.u7 + V.v5Sin11);
+    const r2 = U.gx2 + V.gy2;
+    return [base, r2 < 1 ? base + 0.21 * Math.sqrt(1 - r2) : base];
+  };
+  const inv4e = 1 / (4 * e);
+  const inv4eHH = 1 / (4 * e * HH);
+  const packByte = (v: number): number => Math.round((v * 0.5 + 0.5) * 255);
+  const data = new Uint8Array(N * N * 4);
+  for (let j = 0; j < N; j++) {
+    const vc = vC[j]!;
+    const vp = vP[j]!;
+    const vm = vM[j]!;
+    for (let i = 0; i < N; i++) {
+      const uc = uC[i]!;
+      const [bxp, gxp] = hAt(uP[i]!, vc);
+      const [bxm, gxm] = hAt(uM[i]!, vc);
+      const [byp, gyp] = hAt(uc, vp);
+      const [bym, gym] = hAt(uc, vm);
+      const bhx = (bxp - bxm) * inv4e;
+      const bhy = -(byp - bym) * inv4eHH;
+      const blen = Math.hypot(-bhx, -bhy, 1);
+      const ghx = (gxp - gxm) * inv4e;
+      const ghy = -(gyp - gym) * inv4eHH;
+      const glen = Math.hypot(-ghx, -ghy, 1);
+      const idx = (j * N + i) * 4;
+      data[idx] = packByte(-bhx / blen);
+      data[idx + 1] = packByte(-bhy / blen);
+      data[idx + 2] = packByte(-ghx / glen);
+      data[idx + 3] = packByte(-ghy / glen);
+    }
+  }
+  cachedPackNormalMap = data;
+  return data;
+}
+
+function uploadPackNormalMap(gl: WebGLRenderingContext): WebGLTexture | null {
+  const tex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE3);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(
+    gl.TEXTURE_2D,
+    0,
+    gl.RGBA,
+    NORMAL_MAP_SIZE,
+    NORMAL_MAP_SIZE,
+    0,
+    gl.RGBA,
+    gl.UNSIGNED_BYTE,
+    getPackNormalMap(),
+  );
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return tex;
+}
 
 const UNIFORM_NAMES = [
   'uM',
@@ -101,6 +208,7 @@ const UNIFORM_NAMES = [
   'uTex',
   'uTexB',
   'uTexE',
+  'uTexN',
   'uSpin',
 ] as const;
 
@@ -206,7 +314,11 @@ function buildMesh(gl: WebGLRenderingContext, NU: number, NV: number): number {
         const u1 = (i + 1) / NU;
         const v0 = j / NV;
         const v1 = (j + 1) / NV;
-        verts.push(u0, v0, side, u1, v0, side, u1, v1, side, u0, v0, side, u1, v1, side, u0, v1, side);
+        if (side > 0) {
+          verts.push(u0, v0, side, u1, v0, side, u1, v1, side, u0, v0, side, u1, v1, side, u0, v1, side);
+        } else {
+          verts.push(u0, v0, side, u1, v1, side, u1, v0, side, u0, v0, side, u0, v1, side, u1, v1, side);
+        }
       }
     }
   }
@@ -229,12 +341,13 @@ export function initPack3d(): boolean {
     const gl = canvas.getContext('webgl', { alpha: true, antialias: true, premultipliedAlpha: true });
     if (!gl) return false;
     const prog = compileProgram(gl);
-    pack3d.count = buildMesh(gl, 44, 72);
+    pack3d.count = mobileRender ? buildMesh(gl, 28, 48) : buildMesh(gl, 44, 72);
     pack3d.u = collectUniforms(gl, prog);
     pack3d.tex = [gl.createTexture(), gl.createTexture(), gl.createTexture()];
     gl.uniform1i(pack3d.u.uTex, 0);
     gl.uniform1i(pack3d.u.uTexB, 1);
     gl.uniform1i(pack3d.u.uTexE, 2);
+    gl.uniform1i(pack3d.u.uTexN, 3);
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, pack3d.tex[2]);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, paintEarth());
@@ -242,7 +355,11 @@ export function initPack3d(): boolean {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    uploadPackNormalMap(gl);
     gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.CULL_FACE);
+    gl.frontFace(gl.CW);
+    gl.cullFace(gl.BACK);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.clearColor(0, 0, 0, 0);
@@ -359,7 +476,7 @@ export function hidePackFallback(): void {
 export function sizePack3d(): void {
   if (!pack3d.ok || !pack3d.canvas) return;
   const c = pack3d.canvas;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = Math.min(window.devicePixelRatio || 1, mobileRender ? 1.5 : 2);
   const w = Math.round(c.clientWidth * dpr);
   const h = Math.round(c.clientHeight * dpr);
   if (w && h && (c.width !== w || c.height !== h)) {
@@ -406,6 +523,8 @@ export function drawPack3d(now: number): void {
     cy * cx,
   ];
   pack3d.fly = pack3d.flyStart ? Math.min(1, Math.pow((now - pack3d.flyStart) / 430, 1.4)) : 0;
+  if (progress > 0) gl.disable(gl.CULL_FACE);
+  else gl.enable(gl.CULL_FACE);
   gl.viewport(0, 0, c.width, c.height);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.uniformMatrix3fv(u.uM, false, m);
@@ -413,7 +532,7 @@ export function drawPack3d(now: number): void {
   gl.uniform1f(u.uTear, progress);
   gl.uniform1f(u.uKappa, 0.55 + 1.25 * progress);
   gl.uniform1f(u.uScale, 1 - 0.45 * pack3d.spin);
-  gl.uniform1f(u.uTime, t);
+  gl.uniform1f(u.uTime, t % 628.3185);
   gl.uniform1f(u.uSpin, packSpin(pack3d.packKey));
   const shine = Math.min(1, progress * 3);
   gl.uniform3f(u.uGlow, pack3d.glow[0] * shine, pack3d.glow[1] * shine, pack3d.glow[2] * shine);
@@ -459,7 +578,7 @@ export function clearMouthFx(): void {
 export function drawMouthLight(now: number): void {
   const c = byId<HTMLCanvasElement>('ribbons');
   const ctx = c.getContext('2d')!;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = Math.min(window.devicePixelRatio || 1, mobileRender ? 1.5 : 2);
   const w = Math.round(c.clientWidth * dpr);
   const h = Math.round(c.clientHeight * dpr);
   if (c.width !== w || c.height !== h) {
@@ -583,8 +702,9 @@ export function packFrame(now: number): void {
     !motes.length &&
     !stage.classList.contains('opening') &&
     !stage.classList.contains('swapping');
-  if (!idle || !pack3d.active) pack3d.active = now;
-  if (idle && now - (pack3d.drawn ?? 0) < 40) {
+  if (!idle || !pack3d.active || pack3d.spin > 0.002) pack3d.active = now;
+  const minStep = !idle || pack3d.spin > 0.002 ? 0 : 30;
+  if (minStep && now - (pack3d.drawn ?? 0) < minStep) {
     pack3d.raf = requestAnimationFrame(packFrame);
     return;
   }
@@ -659,11 +779,12 @@ export function initMiniPack(): boolean {
     });
     if (!gl) return false;
     const prog = compileProgram(gl);
-    miniPack.count = buildMesh(gl, 30, 48);
+    miniPack.count = mobileRender ? buildMesh(gl, 20, 32) : buildMesh(gl, 30, 48);
     miniPack.u = collectUniforms(gl, prog);
     gl.uniform1i(miniPack.u.uTex, 0);
     gl.uniform1i(miniPack.u.uTexB, 1);
     gl.uniform1i(miniPack.u.uTexE, 2);
+    gl.uniform1i(miniPack.u.uTexN, 3);
     const earth = gl.createTexture();
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, earth);
@@ -672,7 +793,11 @@ export function initMiniPack(): boolean {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    uploadPackNormalMap(gl);
     gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.CULL_FACE);
+    gl.frontFace(gl.CW);
+    gl.cullFace(gl.BACK);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.clearColor(0, 0, 0, 0);
@@ -761,7 +886,7 @@ export function drawMini(item: MiniPackItem, now: number): void {
   gl.uniform1f(u.uTear, 0);
   gl.uniform1f(u.uKappa, 0.55);
   gl.uniform1f(u.uScale, 1.32 + lift * 0.05);
-  gl.uniform1f(u.uTime, t + ph * 3);
+  gl.uniform1f(u.uTime, (t + ph * 3) % 628.3185);
   gl.uniform3f(u.uGlow, 0, 0, 0);
   gl.uniform1f(u.uPass, 0);
   gl.uniform1f(u.uFly, 0);
@@ -928,6 +1053,7 @@ export interface Swap3dLayer {
   u: PackUniforms;
   tex: [WebGLTexture | null, WebGLTexture | null];
   key: string | null;
+  count: number;
 }
 
 export interface Swap3dState {
@@ -955,11 +1081,12 @@ export function swapLayer(forChest = false): Swap3dLayer | null {
   }
   try {
     const prog = compileProgram(gl);
-    buildMesh(gl, 44, 72);
+    const count = mobileRender ? buildMesh(gl, 28, 48) : buildMesh(gl, 44, 72);
     const u = collectUniforms(gl, prog);
     gl.uniform1i(u.uTex, 0);
     gl.uniform1i(u.uTexB, 1);
     gl.uniform1i(u.uTexE, 2);
+    gl.uniform1i(u.uTexN, 3);
     const tex: [WebGLTexture | null, WebGLTexture | null] = [
       gl.createTexture(),
       gl.createTexture(),
@@ -972,7 +1099,11 @@ export function swapLayer(forChest = false): Swap3dLayer | null {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    uploadPackNormalMap(gl);
     gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.CULL_FACE);
+    gl.frontFace(gl.CW);
+    gl.cullFace(gl.BACK);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.clearColor(0, 0, 0, 0);
@@ -988,7 +1119,7 @@ export function swapLayer(forChest = false): Swap3dLayer | null {
         for (const L of old) L.canvas.remove();
       }
     });
-    return { canvas, gl, u, tex, key: null };
+    return { canvas, gl, u, tex, key: null, count };
   } catch (error) {
     canvas.remove();
     gl.getExtension('WEBGL_lose_context')?.loseContext();
@@ -1104,13 +1235,13 @@ export function drawSwapLayer(
   gl.uniform1f(u.uTear, 0);
   gl.uniform1f(u.uKappa, 0.55);
   gl.uniform1f(u.uScale, pose.scale);
-  gl.uniform1f(u.uTime, pose.time);
+  gl.uniform1f(u.uTime, pose.time % 628.3185);
   gl.uniform3f(u.uGlow, 0, 0, 0);
   gl.uniform1f(u.uPass, 0);
   gl.uniform1f(u.uFly, 0);
   gl.uniform1f(u.uAlpha, 1);
   gl.uniform1f(u.uSpin, packSpin(key));
-  gl.drawArrays(gl.TRIANGLES, 0, 6 * 44 * 72 * 2);
+  gl.drawArrays(gl.TRIANGLES, 0, layer.count);
 }
 
 const SWAP_SHADOW_BIG: [number, number, number, number, string] = [0, 16, 14, 0.24, '58,42,26'];

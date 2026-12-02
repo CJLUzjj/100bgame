@@ -1,10 +1,26 @@
 import { save } from '../core/save';
+import { mobileRender } from './art';
 
 let AC: AudioContext | null = null;
 let master: GainNode | null = null;
 let verbIn: ConvolverNode | null = null;
 let noiseBuf: AudioBuffer | null = null;
 let tearNodes: { src: AudioBufferSourceNode; filter: BiquadFilterNode; gain: GainNode } | null = null;
+let audioIdleTimer: ReturnType<typeof setTimeout> | 0 = 0;
+let lastAudioEnd = 0;
+
+function touchAudioIdle(): void {
+  if (audioIdleTimer) clearTimeout(audioIdleTimer);
+  audioIdleTimer = setTimeout(() => {
+    audioIdleTimer = 0;
+    if (!AC || AC.state !== 'running' || tearNodes) return;
+    if (AC.currentTime < lastAudioEnd + 0.35) {
+      touchAudioIdle();
+      return;
+    }
+    AC.suspend().catch(() => {});
+  }, 4000);
+}
 
 const iosAudio =
   typeof navigator !== 'undefined' &&
@@ -20,6 +36,11 @@ export function suspendAudioContext(): void {
 
 export function resetAudioContext(): void {
   const previous = AC;
+  if (audioIdleTimer) {
+    clearTimeout(audioIdleTimer);
+    audioIdleTimer = 0;
+  }
+  lastAudioEnd = 0;
   if (tearNodes) {
     try {
       tearNodes.src.stop();
@@ -65,9 +86,11 @@ export function audio(): AudioContext | null {
       master.gain.value = 0.85;
       master.connect(comp);
       comp.connect(AC.destination);
-      const len = Math.floor(AC.sampleRate * 2.6);
-      const ir = AC.createBuffer(2, len, AC.sampleRate);
-      for (let c = 0; c < 2; c++) {
+      const irSec = mobileRender ? 0.9 : 2.6;
+      const irChannels = mobileRender ? 1 : 2;
+      const len = Math.floor(AC.sampleRate * irSec);
+      const ir = AC.createBuffer(irChannels, len, AC.sampleRate);
+      for (let c = 0; c < irChannels; c++) {
         const d = ir.getChannelData(c);
         for (let i = 0; i < len; i++) {
           d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6) * (i < 400 ? i / 400 : 1);
@@ -114,6 +137,7 @@ function voicesAt(t: number): number {
 }
 
 function addVoice(end: number): void {
+  if (end > lastAudioEnd) lastAudioEnd = end;
   let i = voiceEnds.length;
   while (i && voiceEnds[i - 1]! > end) i--;
   voiceEnds.splice(i, 0, end);
@@ -302,6 +326,7 @@ export function sfx(kind: SfxKind, tier = 0): void {
 export function playSoundEffect(kind: SfxKind, tier = 0): void {
   const ctx = audio();
   if (!ctx) return;
+  touchAudioIdle();
   try {
     const t = ctx.currentTime + 0.015;
     const arp = (notes: string[], step: number, volume: number, decay: number) =>
@@ -552,6 +577,7 @@ export function playSoundEffect(kind: SfxKind, tier = 0): void {
 export function tearStart(): void {
   const ctx = audio();
   if (!ctx || !noiseBuf || !master || tearNodes) return;
+  touchAudioIdle();
   try {
     const src = ctx.createBufferSource();
     const filter = ctx.createBiquadFilter();
@@ -572,6 +598,7 @@ export function tearStart(): void {
 
 export function tearDrive(speed: number, p: number): void {
   if (!tearNodes || !AC) return;
+  touchAudioIdle();
   try {
     const t = AC.currentTime;
     const { gain, filter } = tearNodes;
@@ -589,6 +616,7 @@ export function tearStop(): void {
   if (!tearNodes || !AC) return;
   const { src, gain } = tearNodes;
   tearNodes = null;
+  touchAudioIdle();
   try {
     gain.gain.cancelScheduledValues(AC.currentTime);
     gain.gain.setTargetAtTime(0, AC.currentTime, 0.04);

@@ -2084,13 +2084,14 @@ export const packLabels = new Map<string, [HTMLCanvasElement, HTMLCanvasElement]
 export function packLabelPair(key: string): [HTMLCanvasElement, HTMLCanvasElement] {
   let pair = cacheGet(packLabels, key);
   if (!pair) {
+    const texSize = mobileRender ? 512 : 1024;
     pair = ([false, true] as const).map((back) => {
       const c = document.createElement('canvas');
-      c.width = c.height = 1024;
+      c.width = c.height = texSize;
       paintLabelSquare(c, back, key);
       return c;
     }) as [HTMLCanvasElement, HTMLCanvasElement];
-    cachePut(packLabels, key, pair, mobileRender ? 4 : 6);
+    cachePut(packLabels, key, pair, mobileRender ? 8 : 10);
   }
   return pair;
 }
