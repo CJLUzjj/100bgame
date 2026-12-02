@@ -223,8 +223,10 @@ const getFxCtx = () => getFxCanvas().getContext('2d')!;
 export function sizeFx(): void {
   const fx = getFxCanvas();
   fxDpr = renderDpr();
-  const w = Math.max(1, Math.round(innerWidth * fxDpr));
-  const h = Math.max(1, Math.round(innerHeight * fxDpr));
+  const cssW = fx.clientWidth || document.documentElement.clientWidth || innerWidth;
+  const cssH = fx.clientHeight || document.documentElement.clientHeight || innerHeight;
+  const w = Math.max(1, Math.round(cssW * fxDpr));
+  const h = Math.max(1, Math.round(cssH * fxDpr));
   if (fx.width !== w || fx.height !== h) {
     fx.width = w;
     fx.height = h;
@@ -654,6 +656,47 @@ export function burstFx(rect: DOMRect, tier: number): void {
   });
 }
 
+/** Play scaled burst/ripple effects on a grid tile during batch card reveal. */
+export function batchCardFx(rect: DOMRect, tier: number): void {
+  if (motion.matches || document.hidden) return;
+  const x = rect.left + rect.width / 2;
+  const y = rect.top + rect.height / 2;
+  const span = Math.max(rect.width, rect.height);
+  if (tier === 0) {
+    emit(x, y, 10, {
+      colors: DOT_COLORS[0]!,
+      spread: TAU,
+      speed: [30, 110],
+      life: [0.35, 0.7],
+      size: [1.2, 2.6],
+      gravity: -20,
+      drag: 2.2,
+      jitter: rect.width * 0.45,
+    });
+    return;
+  }
+  if (tier === 1) {
+    ring(x, y, TIER_COLORS[1]![0]!, span * 1.15, 0.75);
+    floatDots(x, y, 1, 18, rect.width * 0.75);
+    return;
+  }
+  if (tier === 2) {
+    ripples(x, y, TIER_COLORS[2]!, 2, span * 1.45, 0.95, 0.14);
+    floatDots(x, y, 2, 34, rect.width * 0.9);
+    bubble(x, rect.bottom - 4, 8, {
+      colors: TIER_COLORS[2]!,
+      spreadX: rect.width * 0.6,
+      size: [2, 5],
+      rise: [35, 95],
+      life: [0.9, 1.6],
+      window: 0.25,
+    });
+    return;
+  }
+  ripples(x, y, TIER_COLORS[tier]!, 3, span * 1.65, 1.1, 0.14);
+  floatDots(x, y, tier, 42, rect.width * 1.0);
+}
+
 export function dimTo(value: number): void {
   byId('dim').style.opacity = String(value);
 }
@@ -664,6 +707,7 @@ export function endCeremony(): void {
   revealTimers.forEach(clearTimeout);
   revealTimers = [];
   document.querySelector('.cta-row')?.classList.remove('waiting');
+  document.getElementById('revealAllButton')?.classList.remove('waiting');
   clearTransientFx();
   dimTo(0);
   byId('urSplash').classList.remove('go');
@@ -693,6 +737,7 @@ export function ceremony(person: PersonSnapshot): void {
   const at = (ms: number, run: () => void) => revealTimers.push(setTimeout(run, ms));
   at(REVEAL_DONE[tier]!, () => {
     ctaRow.classList.remove('waiting');
+    document.getElementById('revealAllButton')?.classList.remove('waiting');
     if (!fxRuntime.hasRevealQueue()) fxRuntime.onCheckTrophies();
   });
 

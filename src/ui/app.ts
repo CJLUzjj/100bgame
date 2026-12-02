@@ -95,6 +95,7 @@ import {
   tearStop,
 } from '../render/audio';
 import {
+  batchCardFx,
   burstFx,
   ceremony,
   clearTransientFx,
@@ -239,7 +240,15 @@ export async function bootApp(
   const packWrap = byId('packWrap');
   const ctaRow = document.querySelector<HTMLElement>('.cta-row')!;
 
-  type ResultSource = 'home' | 'binder' | 'gift' | 'social' | 'broadcast' | 'arena';
+  type ResultSource =
+    | 'home'
+    | 'binder'
+    | 'gift'
+    | 'social'
+    | 'broadcast'
+    | 'arena'
+    | 'batch-ceremony'
+    | 'batch-detail';
 
   let screen: ScreenName = 'home';
   let viewed: PersonSnapshot | null = null;
@@ -493,7 +502,23 @@ export async function bootApp(
   let revealQueue: PersonSnapshot[] = [];
   let revealTotal = 1;
   let openAllPending = false;
+  interface BatchRevealState {
+    cards: PersonSnapshot[];
+    nextIndex: number;
+    phase: 'expanding' | 'ceremony' | 'done';
+    timer: ReturnType<typeof setTimeout> | 0;
+  }
+  let batchState: BatchRevealState | null = null;
+  let openedBatch: PersonSnapshot[] = [];
+  let batchScrollTop = 0;
   const openAllButton = byId<HTMLButtonElement>('openAllButton');
+  const revealAllButton = byId<HTMLButtonElement>('revealAllButton');
+  const batchStage = byId('batchStage');
+  const batchStatus = byId('batchStatus');
+  const batchSummary = byId('batchSummary');
+  const batchGrid = byId('batchGrid');
+  const batchSkipButton = byId<HTMLButtonElement>('batchSkipButton');
+  const batchDoneButton = byId<HTMLButtonElement>('batchDoneButton');
   const isBasePack = (key: string = save.currentPack): boolean =>
     String(key).split(':')[0] === 'base';
   let progress = 0;
@@ -597,7 +622,10 @@ export async function bootApp(
         clearMouthFx();
         cancelChestFlights();
       }
-      if (screen === 'result') endCeremony();
+      if (screen === 'result') {
+        endCeremony();
+        clearBatchReveal();
+      }
     }
     if (screen === 'home' && target !== 'home') {
       views.home.classList.add('home-entered');
@@ -822,11 +850,13 @@ export async function bootApp(
           ? '返回展柜'
           : source === 'arena'
             ? '返回编队'
-            : source === 'gift' || source === 'broadcast'
-              ? '返回'
-              : '返回开包';
+            : source === 'batch-detail'
+              ? '返回结果'
+              : source === 'gift' || source === 'broadcast'
+                ? '返回'
+                : '返回开包';
     updateAgain(source);
-    ctaRow.hidden = source === 'binder' || source === 'gift' || readOnly;
+    ctaRow.hidden = source === 'binder' || source === 'gift' || source === 'batch-detail' || readOnly;
     byId('shareRow').hidden = source !== 'binder' || isNamesakeCard(personKey(p));
     byId('favoriteButton').hidden = readOnly;
     if (!readOnly) favoriteState();
@@ -836,6 +866,7 @@ export async function bootApp(
     byId('personName').focus({ preventScroll: true });
     setupTwinkles();
     ctaRow.classList.toggle('waiting', reveal);
+    revealAllButton.classList.toggle('waiting', reveal && p.tier >= 3);
     if (reveal) ceremony(p);
     else if (source === 'home' && !revealQueue.length) checkTrophies();
   }
@@ -1245,6 +1276,7 @@ export async function bootApp(
   openAllButton.addEventListener('click', () => {
     if (opening || swapping || grip || chestBusy || dialog.open || screen !== 'home') return;
     if (!isBasePack(save.currentPack) || shownCount(save.currentPack) <= 1) return;
+    if (needsPastName()) return;
     dismissGuide();
     cancelTearFrame();
     openAllPending = true;
@@ -1256,6 +1288,8 @@ export async function bootApp(
     if (opening) return;
     openAllPending = false;
     endCeremony();
+    clearBatchReveal();
+    openedBatch = [];
     revealQueue = [];
     renderCardStack(0);
     show('home');
@@ -1387,6 +1421,7 @@ export async function bootApp(
     }
     save.pending = null;
     const allOpened = [person, ...revealQueue];
+    openedBatch = allOpened.slice();
     addCharge(allOpened.map((p) => p.tier));
 
     const highlights: PackHighlightDTO[] = [];
@@ -1687,10 +1722,237 @@ export async function bootApp(
     cardStack.replaceChildren(...sheets);
   }
 
+  function updateBatchGridColumns(): void {
+    if (!batchState) return;
+    const avail = Math.max(280, Math.min(window.innerWidth - 32, 1160));
+    const cols =
+      avail < 500
+        ? 2
+        : avail < 700
+          ? 3
+          : avail < 900
+            ? 4
+            : avail < 1100
+              ? 5
+              : 6;
+    const effective = Math.max(2, Math.min(cols, batchState.cards.length));
+    batchGrid.style.setProperty('--batch-cols', String(effective));
+    batchGrid.style.maxWidth = effective < cols ? `${effective * 204}px` : '';
+  }
+
+  function enterBatchMode(): void {
+    views.result.classList.add('batch-mode');
+    document.body.classList.add('batch-mode');
+    batchStage.hidden = false;
+    updateBatchGridColumns();
+  }
+
+  function exitBatchMode(): void {
+    views.result.classList.remove('batch-mode');
+    document.body.classList.remove('batch-mode');
+    batchStage.hidden = true;
+  }
+
+  function clearBatchReveal(): void {
+    if (batchState?.timer) clearTimeout(batchState.timer);
+    batchState = null;
+    batchGrid.replaceChildren();
+    batchStatus.textContent = '';
+    batchSummary.replaceChildren();
+    batchStage.classList.remove('is-done');
+    batchSkipButton.hidden = true;
+    batchDoneButton.hidden = true;
+    exitBatchMode();
+  }
+
+  function updateBatchHeader(): void {
+    if (!batchState) return;
+    const revealed = batchState.nextIndex;
+    const total = batchState.cards.length;
+    batchStatus.textContent =
+      batchState.phase === 'done'
+        ? `共开启 ${total} 张`
+        : `已展开 ${revealed} / ${total}`;
+    const counts = [0, 0, 0, 0, 0];
+    for (let i = 0; i < revealed; i++) {
+      counts[batchState.cards[i]!.tier]!++;
+    }
+    const pills: string[] = [];
+    for (let tier = 4; tier >= 0; tier--) {
+      if (!counts[tier]) continue;
+      const grade = RARITIES[tier]!.key;
+      pills.push(`<span class="batch-pill ${grade}">${grade} ×${counts[tier]}</span>`);
+    }
+    batchSummary.innerHTML = pills.join('');
+  }
+
+  function appendBatchCard(
+    p: PersonSnapshot,
+    index: number,
+    animate: boolean,
+    ceremonyLanded = false,
+  ): HTMLElement {
+    const grade = RARITIES[p.tier]!.key;
+    const key = personKey(p);
+    const active = save.favorites.includes(key);
+    const favLabel = active ? '取消收藏' : '收藏档案';
+    const tile = document.createElement('article');
+    tile.className = `batch-card rarity-frame ${grade}${animate ? (ceremonyLanded ? ' ceremony-landed' : ' entering') : ''}`;
+    tile.setAttribute('role', 'listitem');
+    tile.dataset.batchIndex = String(index);
+    tile.dataset.personKey = key;
+    tile.innerHTML = `<button type="button" class="binder-open" data-batch-open="${index}">
+      <span class="thumb"><canvas width="336" height="176" aria-hidden="true"></canvas></span>
+      <span class="binder-meta"><strong>${safe(nameOf(p))}</strong><small>${safe(p.place)} · ${Math.floor(p.age / 12) || p.age}${p.age >= 12 ? '岁' : '个月'}</small></span>
+    </button>
+    <div class="portrait-meta binder-portrait-meta">${serial(p)}<span class="rarity card-grade ${grade}">${grade}<strong>${p.score}</strong></span></div>
+    <button type="button" class="binder-favorite favorite" data-batch-fav="${key}" aria-pressed="${active}" aria-label="${favLabel}" title="${favLabel}">${icon('heart')}</button>`;
+    if (LANG !== 'zh') trNode(tile);
+    batchGrid.appendChild(tile);
+    portrait(tile.querySelector('canvas')!, p);
+    return tile;
+  }
+
+  function finishBatchExpansion(): void {
+    if (!batchState) return;
+    batchState.phase = 'done';
+    batchState.timer = 0;
+    batchStage.classList.add('is-done');
+    batchSkipButton.hidden = true;
+    batchDoneButton.hidden = false;
+    updateBatchHeader();
+    checkTrophies();
+  }
+
+  function batchStepDelay(tier: number, remaining: number): number {
+    if (motion.matches) return 20;
+    const fast = remaining > 12;
+    if (tier === 0) return fast ? 55 : 105;
+    if (tier === 1) return fast ? 95 : 165;
+    return fast ? 160 : 240;
+  }
+
+  function scrollBatchTileIfNearBottom(tile: HTMLElement): void {
+    const distanceToBottom =
+      mainViewport.scrollHeight - mainViewport.scrollTop - mainViewport.clientHeight;
+    if (distanceToBottom < 260) {
+      tile.scrollIntoView({ block: 'nearest', behavior: motion.matches ? 'auto' : 'smooth' });
+    }
+  }
+
+  function stepBatchReveal(): void {
+    if (!batchState || screen !== 'result') return;
+    batchState.timer = 0;
+    if (batchState.nextIndex >= batchState.cards.length) {
+      finishBatchExpansion();
+      return;
+    }
+    const p = batchState.cards[batchState.nextIndex]!;
+    if (p.tier >= 3) {
+      batchScrollTop = mainViewport.scrollTop;
+      batchState.phase = 'ceremony';
+      exitBatchMode();
+      renderPerson(p, 'batch-ceremony', true);
+      return;
+    }
+    const tile = appendBatchCard(p, batchState.nextIndex, true);
+    scrollBatchTileIfNearBottom(tile);
+    batchCardFx(tile.getBoundingClientRect(), p.tier);
+    sfx('reveal', p.tier);
+    batchState.nextIndex++;
+    updateBatchHeader();
+    if (batchState.nextIndex >= batchState.cards.length) {
+      finishBatchExpansion();
+      return;
+    }
+    const remaining = batchState.cards.length - batchState.nextIndex;
+    batchState.timer = setTimeout(stepBatchReveal, batchStepDelay(p.tier, remaining));
+  }
+
+  function startBatchReveal(cards: PersonSnapshot[], startIndex = 0): void {
+    if (screen !== 'result') show('result');
+    clearBatchReveal();
+    batchState = {
+      cards: cards.slice(),
+      nextIndex: Math.min(startIndex, cards.length),
+      phase: 'expanding',
+      timer: 0,
+    };
+    enterBatchMode();
+    mainViewport.scrollTop = 0;
+    for (let i = 0; i < batchState.nextIndex; i++) {
+      appendBatchCard(batchState.cards[i]!, i, false);
+    }
+    batchSkipButton.hidden = batchState.nextIndex >= batchState.cards.length;
+    batchDoneButton.hidden = true;
+    updateBatchHeader();
+    if (batchState.nextIndex >= batchState.cards.length) {
+      finishBatchExpansion();
+    } else {
+      batchState.timer = setTimeout(stepBatchReveal, motion.matches ? 20 : 120);
+    }
+  }
+
+  function resumeBatchAfterCeremony(): void {
+    if (!batchState) {
+      prepareNext();
+      return;
+    }
+    endCeremony();
+    const p = batchState.cards[batchState.nextIndex]!;
+    enterBatchMode();
+    mainViewport.scrollTop = batchScrollTop;
+    const tile = appendBatchCard(p, batchState.nextIndex, true, true);
+    scrollBatchTileIfNearBottom(tile);
+    batchCardFx(tile.getBoundingClientRect(), p.tier);
+    batchState.nextIndex++;
+    batchState.phase = 'expanding';
+    batchSkipButton.hidden = batchState.nextIndex >= batchState.cards.length;
+    batchDoneButton.hidden = true;
+    updateBatchHeader();
+    if (batchState.nextIndex >= batchState.cards.length) {
+      finishBatchExpansion();
+    } else {
+      batchState.timer = setTimeout(stepBatchReveal, motion.matches ? 20 : 220);
+    }
+  }
+
+  function skipBatchRemaining(): void {
+    if (!batchState || batchState.phase !== 'expanding') return;
+    if (batchState.timer) {
+      clearTimeout(batchState.timer);
+      batchState.timer = 0;
+    }
+    let lastTile: HTMLElement | null = null;
+    let maxTier = -1;
+    while (batchState.nextIndex < batchState.cards.length) {
+      const p = batchState.cards[batchState.nextIndex]!;
+      if (p.tier >= 3) break;
+      lastTile = appendBatchCard(p, batchState.nextIndex, false);
+      if (p.tier > maxTier) maxTier = p.tier;
+      batchState.nextIndex++;
+    }
+    if (lastTile && maxTier >= 0) {
+      lastTile.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+      batchCardFx(lastTile.getBoundingClientRect(), maxTier);
+      sfx('reveal', maxTier);
+    }
+    updateBatchHeader();
+    if (batchState.nextIndex < batchState.cards.length) {
+      stepBatchReveal();
+    } else {
+      finishBatchExpansion();
+    }
+  }
+
+  window.addEventListener('resize', updateBatchGridColumns);
+
   function canAdvanceResult(): boolean {
     return (
       screen === 'result' &&
       resultSource !== 'binder' &&
+      resultSource !== 'batch-detail' &&
+      !views.result.classList.contains('batch-mode') &&
       !dialog.open &&
       !ctaRow.classList.contains('waiting') &&
       !cardStage.classList.contains('advancing')
@@ -1707,13 +1969,17 @@ export async function bootApp(
 
   async function advanceResult(direction = -1): Promise<void> {
     if (!canAdvanceResult()) return;
-    if (!revealQueue.length && resultSource !== 'home') {
+    if (!revealQueue.length && resultSource !== 'home' && resultSource !== 'batch-ceremony') {
       sfx('tick');
       prepareNext();
       return;
     }
     cardStage.classList.add('advancing');
-    sfx(revealQueue.length ? 'flip' : 'tick');
+    sfx(
+      revealQueue.length || (resultSource === 'batch-ceremony' && batchState)
+        ? 'flip'
+        : 'tick',
+    );
     try {
       if (!motion.matches && typeof card.animate === 'function') {
         const start = getComputedStyle(card).transform;
@@ -1738,14 +2004,61 @@ export async function bootApp(
       resetCardSwipe();
       cardStage.classList.remove('advancing');
       if (screen === 'result') {
-        if (revealQueue.length) renderPerson(revealQueue.shift()!, 'home', true);
-        else prepareNext();
+        if (resultSource === 'batch-ceremony' && batchState) {
+          resumeBatchAfterCeremony();
+        } else if (revealQueue.length) {
+          renderPerson(revealQueue.shift()!, 'home', true);
+        } else {
+          prepareNext();
+        }
       }
     }
   }
 
   byId('againButton').addEventListener('click', () => {
     void advanceResult();
+  });
+
+  revealAllButton.addEventListener('click', () => {
+    if (screen !== 'result' || !revealQueue.length || !openedBatch.length) return;
+    if (revealAllButton.classList.contains('waiting') || cardStage.classList.contains('advancing')) return;
+    const wasWaiting = ctaRow.classList.contains('waiting');
+    const shownCountNow = Math.max(0, openedBatch.length - revealQueue.length);
+    const startIndex = wasWaiting ? Math.max(0, shownCountNow - 1) : shownCountNow;
+    sfx('tick');
+    endCeremony();
+    revealQueue = [];
+    startBatchReveal(openedBatch, startIndex);
+  });
+
+  batchSkipButton.addEventListener('click', () => {
+    sfx('tick');
+    skipBatchRemaining();
+  });
+
+  batchDoneButton.addEventListener('click', () => {
+    sfx('tick');
+    clearBatchReveal();
+    prepareNext();
+  });
+
+  batchGrid.addEventListener('click', (event) => {
+    const target = event.target as Element | null;
+    const fav = target?.closest<HTMLButtonElement>('[data-batch-fav]');
+    if (fav && fav.dataset.batchFav) {
+      const active = toggleFavorite(fav.dataset.batchFav, fav);
+      updateFavoriteButton(fav, active);
+      return;
+    }
+    if (!batchState || batchState.phase !== 'done') return;
+    const open = target?.closest<HTMLButtonElement>('[data-batch-open]');
+    if (!open || open.dataset.batchOpen === undefined) return;
+    const person = batchState.cards[Number(open.dataset.batchOpen)];
+    if (!person) return;
+    batchScrollTop = mainViewport.scrollTop;
+    sfx('flip');
+    exitBatchMode();
+    renderPerson(person, 'batch-detail', false);
   });
 
   {
@@ -1892,6 +2205,15 @@ export async function bootApp(
       } else {
         prepareNext();
       }
+    } else if (resultSource === 'batch-detail' && batchState) {
+      endCeremony();
+      enterBatchMode();
+      batchGrid.querySelectorAll<HTMLButtonElement>('[data-batch-fav]').forEach((btn) => {
+        const key = btn.dataset.batchFav;
+        if (key) updateFavoriteButton(btn, save.favorites.includes(key));
+      });
+      updateBatchHeader();
+      mainViewport.scrollTop = batchScrollTop;
     } else {
       prepareNext();
     }
@@ -2135,11 +2457,23 @@ export async function bootApp(
   function updateAgain(source: ResultSource): void {
     const label = byId('againLabel');
     const dots = byId('againDots');
-    byId('resultBack').style.visibility = source === 'home' ? 'hidden' : '';
+    byId('resultBack').hidden = source === 'home' || source === 'batch-ceremony';
+    const resultProgress = byId('resultProgress');
+    if (source === 'batch-ceremony' && batchState) {
+      byId('againButton').classList.remove('pack-progress');
+      resultProgress.hidden = false;
+      const shown = batchState.nextIndex + 1;
+      const total = batchState.cards.length;
+      resultProgress.textContent = `${shown} / ${total}`;
+      label.textContent = shown < total ? '继续展开' : '查看全部';
+      dots.innerHTML = '';
+      revealAllButton.hidden = true;
+      return;
+    }
     const multiCard = source === 'home' && revealTotal > 1;
     byId('againButton').classList.toggle('pack-progress', multiCard);
-    const resultProgress = byId('resultProgress');
     resultProgress.hidden = !multiCard;
+    revealAllButton.hidden = !(source === 'home' && revealQueue.length > 0);
     if (multiCard) {
       const shown = revealTotal - revealQueue.length;
       resultProgress.textContent = `${shown} / ${revealTotal}`;
@@ -4108,7 +4442,11 @@ export async function bootApp(
     f: ChestFlight,
   ): void {
     const { gl, u, canvas } = L;
-    const dpr = canvas.width / innerWidth;
+    const lr = canvas.getBoundingClientRect();
+    const cssW = lr.width || document.documentElement.clientWidth || innerWidth;
+    const cssH = lr.height || document.documentElement.clientHeight || innerHeight;
+    const scaleX = canvas.width / Math.max(1, cssW);
+    const scaleY = canvas.height / Math.max(1, cssH);
     const pair = getChestTex(L, f);
     const key = f.key;
     gl.activeTexture(gl.TEXTURE0);
@@ -4124,10 +4462,10 @@ export async function bootApp(
     const sz = Math.sin(roll);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.viewport(
-      Math.round(rect.x * dpr),
-      Math.round(canvas.height - (rect.y + rect.h) * dpr),
-      Math.max(1, Math.round(rect.w * dpr)),
-      Math.max(1, Math.round(rect.h * dpr)),
+      Math.round((rect.x - lr.left) * scaleX),
+      Math.round(canvas.height - (rect.y - lr.top + rect.h) * scaleY),
+      Math.max(1, Math.round(rect.w * scaleX)),
+      Math.max(1, Math.round(rect.h * scaleY)),
     );
     gl.uniformMatrix3fv(u.uM, false, [
       cy * cz + sy * sx * sz,
@@ -4165,9 +4503,14 @@ export async function bootApp(
       const canvas = tray.querySelector<HTMLCanvasElement>(`[data-pack="${CSS.escape(key)}"] canvas`);
       if (canvas) {
         const r = canvas.getBoundingClientRect();
+        const tr = tray.getBoundingClientRect();
+        const clampedX =
+          tr.width > r.width
+            ? clamp(r.x, tr.left + 4, Math.max(tr.left + 4, tr.right - r.width - 4))
+            : r.x;
         const mini = [...miniPack.items].find((m) => m.canvas === canvas) || { phase: 0, roll: 0 };
         return {
-          rect: { x: r.x, y: r.y, w: r.width, h: r.height },
+          rect: { x: clampedX, y: r.y, w: r.width, h: r.height },
           pose: (t) => miniPose(t, mini, 0),
           slot: canvas.closest<HTMLElement>('[data-pack]'),
         };
@@ -4248,6 +4591,15 @@ export async function bootApp(
     }
     if (L) {
       const { gl, canvas } = L;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const cssW = canvas.clientWidth || document.documentElement.clientWidth || innerWidth;
+      const cssH = canvas.clientHeight || document.documentElement.clientHeight || innerHeight;
+      const w = Math.max(1, Math.round(cssW * dpr));
+      const h = Math.max(1, Math.round(cssH * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     }
@@ -4448,6 +4800,8 @@ export async function bootApp(
     sfx('claim');
 
     const n = chestFx.flights.length;
+    const stageRect = stage.getBoundingClientRect();
+    const stageCenterX = stageRect.width > 0 ? stageRect.left + stageRect.width / 2 : innerWidth / 2;
     const mw = Math.min(170, innerWidth * 0.44);
     const off = ((n % 3) - 1) * mw * 0.35;
     const flight: ChestFlight = {
@@ -4458,7 +4812,7 @@ export async function bootApp(
       tex: null,
       start: performance.now(),
       from,
-      mid: { x: innerWidth / 2 - mw / 2 + off, y: from.y + from.h + 18 + (n % 2) * 12, w: mw, h: mw / 0.75 },
+      mid: { x: stageCenterX - mw / 2 + off, y: from.y + from.h + 18 + (n % 2) * 12, w: mw, h: mw / 0.75 },
       side: n % 2 ? -1 : 1,
     };
 
@@ -4475,8 +4829,18 @@ export async function bootApp(
       });
       if (tier) ripples(cx, cr.y + cr.height / 2, TIER_COLORS[tier]!, tier, 30 + tier * 12, 0.6, 0.1);
     });
-    if (key !== save.currentPack && !tray.querySelector(`[data-pack="${CSS.escape(key)}"]`)) {
-      renderTray();
+    if (key !== save.currentPack) {
+      if (!tray.querySelector(`[data-pack="${CSS.escape(key)}"]`)) renderTray();
+      const slot = tray.querySelector<HTMLElement>(`[data-pack="${CSS.escape(key)}"]`);
+      if (slot && tray.scrollWidth > tray.clientWidth) {
+        const sr = slot.getBoundingClientRect();
+        const tr = tray.getBoundingClientRect();
+        if (sr.left < tr.left || sr.right > tr.right) {
+          const targetLeft =
+            slot.offsetLeft - Math.max(0, (tray.clientWidth - slot.offsetWidth) / 2);
+          tray.scrollTo({ left: Math.max(0, targetLeft), behavior: motion.matches ? 'auto' : 'smooth' });
+        }
+      }
     }
     const L = motion.matches ? null : chestLayer();
     if (motion.matches) {
@@ -4487,8 +4851,10 @@ export async function bootApp(
     }
     if (L) {
       const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const w = Math.round(innerWidth * dpr);
-      const h = Math.round(innerHeight * dpr);
+      const cssW = L.canvas.clientWidth || document.documentElement.clientWidth || innerWidth;
+      const cssH = L.canvas.clientHeight || document.documentElement.clientHeight || innerHeight;
+      const w = Math.max(1, Math.round(cssW * dpr));
+      const h = Math.max(1, Math.round(cssH * dpr));
       if (L.canvas.width !== w || L.canvas.height !== h) {
         L.canvas.width = w;
         L.canvas.height = h;
@@ -4589,7 +4955,8 @@ export async function bootApp(
   }
 
   trophyBanner.addEventListener('click', () => {
-    if (!opening && (screen !== 'result' || !revealQueue.length)) showTrophies();
+    const batchActive = Boolean(batchState && batchState.phase !== 'done');
+    if (!opening && (screen !== 'result' || (!revealQueue.length && !batchActive))) showTrophies();
   });
 
   function checkTrophies(quiet = false): TrophyState[] | null {
@@ -4684,7 +5051,8 @@ export async function bootApp(
   };
 
   fxRuntime.getScreen = () => screen;
-  fxRuntime.hasRevealQueue = () => revealQueue.length > 0;
+  fxRuntime.hasRevealQueue = () =>
+    revealQueue.length > 0 || Boolean(batchState && batchState.phase !== 'done');
   fxRuntime.onCheckTrophies = () => {
     checkTrophies();
   };
@@ -4995,6 +5363,8 @@ export async function bootApp(
     statsOfKey.clear();
     binderPage = 0;
     viewed = null;
+    clearBatchReveal();
+    openedBatch = [];
     revealQueue = [];
     openAllPending = false;
     opening = false;

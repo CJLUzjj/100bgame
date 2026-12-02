@@ -1597,3 +1597,42 @@ span.pvp-syn-mem-chip{cursor:default}
 .pvp-dmg-val{text-align:right;color:var(--dim);font-weight:700}
 .pvp-result-actions{display:flex;justify-content:flex-end;gap:7px;flex-wrap:wrap}
 
+/* ---------- batch grid pack opening ---------- */
+.result-bar-left{display:flex;align-items:center;gap:8px;min-width:0}
+.reveal-all-btn{flex:none;margin-left:auto;height:32px;padding:0 13px;border:0;border-radius:16px;font-size:12px;font-weight:750;letter-spacing:.1em;white-space:nowrap;color:#f6e6bd;background:linear-gradient(135deg,#3b3354,#1d1830);box-shadow:0 2px 8px -2px #18102870,inset 0 0 0 1px #e8cc8e66;cursor:pointer;transition:transform .12s var(--ease),opacity .25s ease,box-shadow .18s}
+.reveal-all-btn:hover{box-shadow:0 4px 12px -2px #18102888,inset 0 0 0 1px #f6e6bdaa}
+.reveal-all-btn:active{transform:scale(.95)}
+.reveal-all-btn.waiting{opacity:0;pointer-events:none;visibility:hidden}
+@media(min-width:768px){.tray-shell{max-width:min(100%,480px)}}
+html:has(body.batch-mode),html:has(body.batch-mode) body{height:100%;overflow:hidden;overscroll-behavior:none}
+body.batch-mode #frame{max-width:min(1200px,100vw);height:100vh;height:100dvh;min-height:0;overflow:hidden}
+body.batch-mode #frame>main{flex:1 1 0;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;scrollbar-width:thin;scrollbar-color:rgba(34,27,37,.25) transparent}
+body.batch-mode #frame>main::-webkit-scrollbar{display:block;width:5px}
+body.batch-mode #frame>main::-webkit-scrollbar-thumb{background:rgba(34,27,37,.25);border-radius:99px}
+.result.batch-mode{width:100%;max-width:1160px;padding-top:8px;padding-bottom:0;animation:none}
+.result.batch-mode>:not(#batchStage){display:none!important}
+.batch-stage{display:flex;flex-direction:column;gap:12px;touch-action:pan-y}
+.batch-head{position:sticky;top:0;z-index:4;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:8px 10px;margin:0;border-radius:12px;background:rgba(245,244,240,.92);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);box-shadow:0 4px 14px -8px rgba(34,27,37,.18),inset 0 0 0 1px rgba(34,27,37,.08)}
+.batch-status{font-size:13px;font-weight:750;letter-spacing:.1em;color:var(--ink);font-variant-numeric:tabular-nums}
+.batch-summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.batch-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:99px;font-size:11px;font-weight:800;letter-spacing:.05em;font-variant-numeric:tabular-nums;color:var(--chip-ink);background:var(--chip);box-shadow:inset 0 1px 0 #ffffff66,0 2px 6px -2px #0008}
+.batch-grid{display:grid;grid-template-columns:repeat(var(--batch-cols,2),minmax(0,1fr));gap:12px;width:100%;margin:0 auto;touch-action:pan-y}
+.batch-card{position:relative;min-width:0;border-radius:11px;background:var(--slab);box-shadow:0 2px 0 #f6f3ec,0 3px 0 #c9c3b6,0 14px 18px -10px #2a1c1070,inset 0 0 0 1px #ffffff40,inset 1px 1.5px 0 #ffffff80;padding-bottom:6px;container-type:inline-size;touch-action:pan-y}
+.batch-card:before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:var(--paper-tex,none),repeating-linear-gradient(0deg,#00000009 0 1px,transparent 1px 3px),repeating-linear-gradient(90deg,#00000009 0 1px,transparent 1px 3px);mix-blend-mode:multiply}
+.batch-card.entering{animation:batch-pop .28s var(--ease) both}
+@keyframes batch-pop{0%{opacity:0;transform:translateY(12px) scale(.86)}65%{opacity:1;transform:translateY(-2px) scale(1.03)}100%{opacity:1;transform:none}}
+.batch-card.SR{box-shadow:0 2px 0 #f6f3ec,0 3px 0 #9f7be0,0 0 18px -4px #a96cff88,inset 0 0 0 1px #ffffff66}
+.batch-card.SSR{box-shadow:0 2px 0 #fff5cf,0 3px 0 #c78b1b,0 0 22px -3px #ffb53aaa,inset 0 0 0 1px #fff6cf99}
+.batch-card.UR{box-shadow:0 2px 0 #ffe9f5,0 3px 0 #9b70e0,0 0 26px -2px #ff9fd4cc,inset 0 0 0 1px #ffffffcc}
+.batch-card.ceremony-landed{animation:batch-land .55s var(--ease) both}
+@keyframes batch-land{0%{opacity:0;transform:scale(1.16)}55%{opacity:1;transform:scale(.97)}100%{opacity:1;transform:none}}
+.batch-card .binder-open{cursor:default;touch-action:pan-y}
+.batch-stage.is-done .batch-card .binder-open{cursor:pointer}
+.batch-cta{position:sticky;bottom:0;z-index:4;width:100%;max-width:100%;margin:4px auto 0;padding:14px 0 max(10px,env(safe-area-inset-bottom));display:flex;justify-content:center;gap:10px;background:linear-gradient(180deg,rgba(239,238,233,0) 0%,rgba(239,238,233,.96) 38%);pointer-events:none}
+.batch-cta>button{pointer-events:auto;max-width:360px}
+.batch-cta .primary{flex:1}
+.batch-skip-btn{height:44px;padding:0 22px;border:0;border-radius:22px;font-size:13px;font-weight:750;letter-spacing:.14em;color:#f6e6bd;background:linear-gradient(135deg,#3b3354,#1d1830);box-shadow:0 4px 0 #140f24,inset 0 0 0 1px #e8cc8e66;cursor:pointer;transition:transform .12s var(--ease)}
+.batch-skip-btn:active{transform:translateY(2px)}
+@media(prefers-reduced-motion:reduce){.batch-card.entering,.batch-card.ceremony-landed{animation:none}}
+
+
