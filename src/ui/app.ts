@@ -507,6 +507,7 @@ export async function bootApp(
     nextIndex: number;
     phase: 'expanding' | 'ceremony' | 'done';
     timer: ReturnType<typeof setTimeout> | 0;
+    skipRaf: number;
   }
   let batchState: BatchRevealState | null = null;
   let openedBatch: PersonSnapshot[] = [];
@@ -1353,8 +1354,8 @@ export async function bootApp(
     let pastLifeDelta: { key: string; name: string } | undefined;
     let nameOverrideDelta: { key: string; name: string } | undefined;
 
-    const collect = (who: PersonSnapshot, queue: string[]) => {
-      collectCard(who, queue);
+    const collect = (who: PersonSnapshot, queue: string[], defaultWishId?: number) => {
+      collectCard(who, queue, defaultWishId);
       const key = personKey(who);
       if (!addedKeySet.has(key)) {
         addedKeySet.add(key);
@@ -1391,7 +1392,7 @@ export async function bootApp(
       for (let n = 1; n < total; n++) {
         const next = drawFromPack(packKey, save.drama, pityProgress.lv);
         const who = availableWish(next.person, new Set(save.wishHistory));
-        collect(who, next.queue);
+        collect(who, next.queue, next.person.wishId);
         revealQueue.push(who);
         firstPackPeople.push(who);
       }
@@ -1404,7 +1405,7 @@ export async function bootApp(
       for (let n = 0; n < total; n++) {
         const next = drawFromPack(packKey, save.drama, pityProgress.lv);
         const who = availableWish(next.person, new Set(save.wishHistory));
-        collect(who, next.queue);
+        collect(who, next.queue, next.person.wishId);
         revealQueue.push(who);
         packPeople.push(who);
       }
@@ -1755,6 +1756,7 @@ export async function bootApp(
 
   function clearBatchReveal(): void {
     if (batchState?.timer) clearTimeout(batchState.timer);
+    if (batchState?.skipRaf) cancelAnimationFrame(batchState.skipRaf);
     batchState = null;
     batchGrid.replaceChildren();
     batchStatus.textContent = '';
@@ -1786,7 +1788,7 @@ export async function bootApp(
     batchSummary.innerHTML = pills.join('');
   }
 
-  function appendBatchCard(
+  function buildBatchCard(
     p: PersonSnapshot,
     index: number,
     animate: boolean,
@@ -1808,6 +1810,16 @@ export async function bootApp(
     <div class="portrait-meta binder-portrait-meta">${serial(p)}<span class="rarity card-grade ${grade}">${grade}<strong>${p.score}</strong></span></div>
     <button type="button" class="binder-favorite favorite" data-batch-fav="${key}" aria-pressed="${active}" aria-label="${favLabel}" title="${favLabel}">${icon('heart')}</button>`;
     if (LANG !== 'zh') trNode(tile);
+    return tile;
+  }
+
+  function appendBatchCard(
+    p: PersonSnapshot,
+    index: number,
+    animate: boolean,
+    ceremonyLanded = false,
+  ): HTMLElement {
+    const tile = buildBatchCard(p, index, animate, ceremonyLanded);
     batchGrid.appendChild(tile);
     portrait(tile.querySelector('canvas')!, p);
     return tile;
@@ -1877,11 +1889,21 @@ export async function bootApp(
       nextIndex: Math.min(startIndex, cards.length),
       phase: 'expanding',
       timer: 0,
+      skipRaf: 0,
     };
     enterBatchMode();
     mainViewport.scrollTop = 0;
-    for (let i = 0; i < batchState.nextIndex; i++) {
-      appendBatchCard(batchState.cards[i]!, i, false);
+    if (batchState.nextIndex > 0) {
+      const frag = document.createDocumentFragment();
+      const canvases: [HTMLCanvasElement, PersonSnapshot][] = [];
+      for (let i = 0; i < batchState.nextIndex; i++) {
+        const p = batchState.cards[i]!;
+        const tile = buildBatchCard(p, i, false);
+        frag.appendChild(tile);
+        canvases.push([tile.querySelector('canvas')!, p]);
+      }
+      batchGrid.appendChild(frag);
+      for (const [c, p] of canvases) portrait(c, p);
     }
     batchSkipButton.hidden = batchState.nextIndex >= batchState.cards.length;
     batchDoneButton.hidden = true;
@@ -1918,31 +1940,60 @@ export async function bootApp(
   }
 
   function skipBatchRemaining(): void {
-    if (!batchState || batchState.phase !== 'expanding') return;
+    if (!batchState || batchState.phase !== 'expanding' || batchState.skipRaf) return;
     if (batchState.timer) {
       clearTimeout(batchState.timer);
       batchState.timer = 0;
     }
-    let lastTile: HTMLElement | null = null;
+    batchSkipButton.hidden = true;
     let maxTier = -1;
-    while (batchState.nextIndex < batchState.cards.length) {
-      const p = batchState.cards[batchState.nextIndex]!;
-      if (p.tier >= 3) break;
-      lastTile = appendBatchCard(p, batchState.nextIndex, false);
-      if (p.tier > maxTier) maxTier = p.tier;
-      batchState.nextIndex++;
-    }
-    if (lastTile && maxTier >= 0) {
-      lastTile.scrollIntoView({ block: 'nearest', behavior: 'auto' });
-      batchCardFx(lastTile.getBoundingClientRect(), maxTier);
-      sfx('reveal', maxTier);
-    }
-    updateBatchHeader();
-    if (batchState.nextIndex < batchState.cards.length) {
-      stepBatchReveal();
-    } else {
-      finishBatchExpansion();
-    }
+    let lastChunkTile: HTMLElement | null = null;
+    const stepChunk = () => {
+      if (!batchState || batchState.phase !== 'expanding' || screen !== 'result') return;
+      batchState.skipRaf = 0;
+      const wasNearBottom =
+        mainViewport.scrollHeight - mainViewport.scrollTop - mainViewport.clientHeight < 260;
+      const chunkStart = performance.now();
+      const frag = document.createDocumentFragment();
+      const canvases: [HTMLCanvasElement, PersonSnapshot][] = [];
+      let tile: HTMLElement | null = null;
+      while (batchState.nextIndex < batchState.cards.length) {
+        const p = batchState.cards[batchState.nextIndex]!;
+        if (p.tier >= 3) break;
+        tile = buildBatchCard(p, batchState.nextIndex, false);
+        frag.appendChild(tile);
+        canvases.push([tile.querySelector('canvas')!, p]);
+        if (p.tier > maxTier) maxTier = p.tier;
+        batchState.nextIndex++;
+        if (canvases.length >= 16 || performance.now() - chunkStart >= 8) break;
+      }
+      if (frag.childNodes.length) {
+        batchGrid.appendChild(frag);
+        for (const [c, p] of canvases) portrait(c, p);
+        lastChunkTile = tile;
+        updateBatchHeader();
+        if (wasNearBottom && lastChunkTile) {
+          lastChunkTile.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+        }
+      }
+      if (
+        batchState.nextIndex < batchState.cards.length &&
+        batchState.cards[batchState.nextIndex]!.tier < 3
+      ) {
+        batchState.skipRaf = requestAnimationFrame(stepChunk);
+        return;
+      }
+      if (lastChunkTile && maxTier >= 0) {
+        batchCardFx(lastChunkTile.getBoundingClientRect(), maxTier);
+        sfx('reveal', maxTier);
+      }
+      if (batchState.nextIndex < batchState.cards.length) {
+        stepBatchReveal();
+      } else {
+        finishBatchExpansion();
+      }
+    };
+    batchState.skipRaf = requestAnimationFrame(stepChunk);
   }
 
   window.addEventListener('resize', updateBatchGridColumns);
@@ -4482,13 +4533,13 @@ export async function bootApp(
     gl.uniform1f(u.uTear, 0);
     gl.uniform1f(u.uKappa, 0.55);
     gl.uniform1f(u.uScale, pose.scale);
-    gl.uniform1f(u.uTime, pose.time);
+    gl.uniform1f(u.uTime, pose.time % 628.3185);
     gl.uniform3f(u.uGlow, 0, 0, 0);
     gl.uniform1f(u.uPass, 0);
     gl.uniform1f(u.uFly, 0);
     gl.uniform1f(u.uAlpha, 1);
     gl.uniform1f(u.uSpin, packSpin(key));
-    gl.drawArrays(gl.TRIANGLES, 0, 6 * 44 * 72 * 2);
+    gl.drawArrays(gl.TRIANGLES, 0, L.count);
   }
 
   interface ChestTargetInfo {

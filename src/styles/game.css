@@ -1151,7 +1151,7 @@ html,body{overscroll-behavior:none;touch-action:pan-x pan-y;overflow-x:hidden}
 #fx[hidden],.pack-fallback[hidden]{display:none!important}
 .pack-fallback{position:absolute;left:8%;top:4%;width:84%;height:92%;object-fit:contain;pointer-events:none;filter:drop-shadow(0 12px 9px #3a2a1a3d)}
 .chest-flight{position:fixed;left:0;top:0;z-index:60;pointer-events:none;object-fit:contain;transform-origin:center;filter:drop-shadow(0 5px 4px #3a2a1a40);width:0;height:0}
-@media (pointer:coarse){.card.tilting,.card.rest{--rx:0deg!important;--ry:0deg!important}.card-stage .aura{filter:blur(10px)}}
+@media (pointer:coarse){.card.tilting,.card.rest{--rx:0deg!important;--ry:0deg!important}.card-stage .aura{filter:blur(10px)}#pack3d{filter:none}.pack-shadow{background:radial-gradient(closest-side,#3a2a1a6b 0%,#3a2a1a28 55%,transparent 100%);filter:none;opacity:1}.card.N .card-body,.card.R .card-body{animation-iteration-count:1}}
 
 /* Shared tab bar: one persistent DOM, only the content viewport scrolls. */
 html.tab-layout,html.tab-layout body{height:100%;overflow:hidden;overscroll-behavior:none}

@@ -43,7 +43,6 @@ import {
   LEVEL_REFERENCE,
   levelWeights,
   NAME_PACK_WEIGHTS,
-  ownedHistoricalStages,
   PACK_KINDS,
   packCards,
   packKind,
@@ -429,6 +428,40 @@ export function load(): SaveData {
 
 export const save: SaveData = load();
 
+let ownedKeysSet = new Set<string>();
+let ownedKeysSource: string[] | null = null;
+let recentNamesList: string[] = [];
+let recentNamesSet = new Set<string>();
+let recentNamesSource: string[] | null = null;
+let recentNamesLength = -1;
+
+function syncOwnedKeysSet(): Set<string> {
+  ownedKeysSet = new Set(save.keys.filter(validKey));
+  ownedKeysSource = save.keys;
+  return ownedKeysSet;
+}
+
+function getOwnedKeysSet(): Set<string> {
+  if (ownedKeysSource !== save.keys || ownedKeysSet.size !== save.keys.length) {
+    return syncOwnedKeysSet();
+  }
+  return ownedKeysSet;
+}
+
+function getRecentNamesSet(): Set<string> {
+  if (recentNamesSource !== save.keys || recentNamesLength !== save.keys.length) {
+    recentNamesList = save.keys
+      .slice(-99)
+      .map((item) => identityOf(Number(item.split(':')[0])).name);
+    recentNamesSet = new Set(recentNamesList);
+    recentNamesSource = save.keys;
+    recentNamesLength = save.keys.length;
+  }
+  return recentNamesSet;
+}
+
+syncOwnedKeysSet();
+
 export function serializeSave(): Record<string, unknown> {
   return JSON.parse(JSON.stringify(save)) as Record<string, unknown>;
 }
@@ -438,6 +471,7 @@ export function switchToOfflineSave(): void {
   playMode = 'offline';
   const local = load();
   Object.assign(save, local);
+  syncOwnedKeysSet();
   applyLevel();
   applyDevPacks();
 }
@@ -471,7 +505,7 @@ function applyDevPacks(): void {
       changed = true;
     }
   }
-  if (changed) writeOfflineSave();
+  if (changed) flushOfflineSave();
   params.delete('devPacks');
   params.delete('devChests');
   const cleanSearch = params.toString();
@@ -489,20 +523,53 @@ export function switchToOnlineSave(remoteSave: Record<string, unknown> | null | 
   const isNew = remoteSave === null || remoteSave === undefined;
   const next = isNew ? freshSave() : parseSaveData(remoteSave);
   Object.assign(save, next);
+  syncOwnedKeysSet();
   applyLevel();
   return isNew;
 }
+
+let offlineSaveTimer: ReturnType<typeof setTimeout> | 0 = 0;
+let offlineSaveDirty = false;
 
 function writeOfflineSave(): void {
   try {
     localStorage.setItem(STORE, JSON.stringify(save));
     storageIssue = false;
+    offlineSaveDirty = false;
   } catch {
     storageIssue = true;
   }
 }
 
-/** 提交单个触发点的存档变更：单机写 localStorage，在线按对应独立增量 RPC 上报 */
+export function flushOfflineSave(): void {
+  if (offlineSaveTimer) {
+    clearTimeout(offlineSaveTimer);
+    offlineSaveTimer = 0;
+  }
+  if (playMode === 'offline') writeOfflineSave();
+}
+
+function scheduleOfflineSave(): void {
+  offlineSaveDirty = true;
+  if (offlineSaveTimer) clearTimeout(offlineSaveTimer);
+  offlineSaveTimer = setTimeout(() => {
+    offlineSaveTimer = 0;
+    if (offlineSaveDirty && playMode === 'offline') writeOfflineSave();
+  }, 400);
+}
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  const flushIfDirty = () => {
+    if (offlineSaveDirty && playMode === 'offline') flushOfflineSave();
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) flushIfDirty();
+  });
+  window.addEventListener('pagehide', flushIfDirty);
+  window.addEventListener('beforeunload', flushIfDirty);
+}
+
+/** 提交单个触发点的存档变更：单机防抖写 localStorage，在线按对应独立增量 RPC 上报 */
 export function commitSave(mutation: IncrementalMutation): void {
   if (playMode === 'online') {
     storageIssue = false;
@@ -513,7 +580,7 @@ export function commitSave(mutation: IncrementalMutation): void {
     onlineSyncHandler?.(serializeSave());
     return;
   }
-  writeOfflineSave();
+  scheduleOfflineSave();
 }
 
 export function storeSave(): void {
@@ -522,7 +589,7 @@ export function storeSave(): void {
     onlineSyncHandler?.(serializeSave());
     return;
   }
-  writeOfflineSave();
+  flushOfflineSave();
 }
 
 export function applyLevel(): void {
@@ -635,7 +702,7 @@ function drawFiltered(
   keepUR: boolean,
 ): PersonSnapshot {
   const f = kind.filter!;
-  const owned = ownedHistoricalStages(save.keys);
+  const owned = getOwnedKeysSet();
   const fits = (p: PersonSnapshot) => !f.test || f.test(p);
   const tries = f.test || f.age ? 9000 : 60000;
   for (let tier = rollCardTier(weights); tier >= 0; tier--) {
@@ -689,9 +756,7 @@ export function drawFromPack(
       queue: state.queue.slice(),
     };
   }
-  const recentNames = new Set(
-    save.keys.slice(-99).map((item) => identityOf(Number(item.split(':')[0])).name),
-  );
+  const recentNames = getRecentNamesSet();
   if (!save.draws && !save.keys.length) {
     for (let i = 0; i < 12; i++) {
       const first = drawDramaticPack(
@@ -705,12 +770,13 @@ export function drawFromPack(
       if (first.person.tier === 0) return first;
     }
   }
+  const owned = getOwnedKeysSet();
   const got = drawDramaticPack(
     state,
     save.wishHistory,
     weights,
     recentNames,
-    ownedHistoricalStages(save.keys),
+    owned,
     kind.groups,
     keepUR,
   );
@@ -719,7 +785,7 @@ export function drawFromPack(
     for (const id of [1635859085, 4469487301]) {
       for (let n = 0; n < 8; n++) {
         const person = drawPerson(id);
-        if (!save.keys.includes(personKey(person))) {
+        if (!owned.has(personKey(person))) {
           choices.push(person);
           break;
         }
@@ -732,11 +798,30 @@ export function drawFromPack(
   return got;
 }
 
-export function collectCard(who: PersonSnapshot, queue: string[]): void {
+export function collectCard(
+  who: PersonSnapshot,
+  queue: string[],
+  defaultWishId?: number,
+): void {
   const key = personKey(who);
-  if (!save.keys.includes(key)) save.keys.push(key);
+  const owned = getOwnedKeysSet();
+  const prevLen = save.keys.length;
+  if (!owned.has(key)) {
+    save.keys.push(key);
+    if (validKey(key)) owned.add(key);
+    if (recentNamesSource === save.keys && recentNamesLength === prevLen) {
+      recentNamesList.push(who.name);
+      if (recentNamesList.length > 99) {
+        const removed = recentNamesList.shift()!;
+        if (!recentNamesList.includes(removed)) recentNamesSet.delete(removed);
+      }
+      recentNamesSet.add(who.name);
+      recentNamesLength = save.keys.length;
+    }
+  }
   save.wishHistory = rememberWish(save.wishHistory, who.wishId);
-  if (who.wishId && who.wishId !== loadPerson(key).wishId) save.cardWishes[key] = who.wishId;
+  const baseWishId = defaultWishId ?? (who.wishId ? loadPerson(key).wishId : undefined);
+  if (who.wishId && who.wishId !== baseWishId) save.cardWishes[key] = who.wishId;
   else delete save.cardWishes[key];
   save.drama = advanceDrama(save.drama, who, queue);
 }
@@ -899,11 +984,11 @@ const FAMOUS_BY_NAME = (() => {
 })();
 
 export function namesake(name: string): PersonSnapshot {
+  const owned = getOwnedKeysSet();
   {
     const id = FAMOUS_BY_NAME(name);
     if (id && Math.random() < 0.01) {
       const identity = identityOf(id);
-      const owned = ownedHistoricalStages(save.keys);
       for (let n = 0; n < 12; n++) {
         const p = snapshot(identity, Math.floor(Math.random() * (identity.maxAge + 1)));
         if (!owned.has(personKey(p))) return p;
@@ -923,11 +1008,11 @@ export function namesake(name: string): PersonSnapshot {
         : [Math.floor(Math.random() * (identity.maxAge + 1))];
       for (const age of ages) {
         const p = snapshot(identity, age);
-        if (p.tier === tier && !save.keys.includes(personKey(p))) return p;
+        if (p.tier === tier && !owned.has(personKey(p))) return p;
       }
     }
     if (tier === 4 && weights !== NAME_PACK_WEIGHTS) {
-      return drawPityUR(ownedHistoricalStages(save.keys), null, (p) => want.has(p.profile));
+      return drawPityUR(owned, null, (p) => want.has(p.profile));
     }
   }
   return drawFromPack('base:1').person;
