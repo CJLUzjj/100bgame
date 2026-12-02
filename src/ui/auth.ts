@@ -69,6 +69,8 @@ const EN: Record<string, string> = {
   这个账号已被注册: 'This username is already taken',
   账号或密码错误: 'Invalid username or password',
   '尝试次数过多，请稍后再试': 'Too many attempts, please try again later',
+  '当前服务器在线人数已满，请稍后再试或先体验单机模式':
+    'Server is currently full. Please try again later or play Single-Player Mode.',
   '登录已过期，请重新登录': 'Session expired, please sign in again',
   '无法连接到服务器，请确认服务端与 MongoDB 已启动，或选择单机模式':
     'Cannot reach server. Ensure server & MongoDB are running, or choose Single-Player Mode.',
@@ -125,6 +127,8 @@ const ZH_HANT: Record<string, string> = {
   这个账号已被注册: '這個帳號已被註冊',
   账号或密码错误: '帳號或密碼錯誤',
   '尝试次数过多，请稍后再试': '嘗試次數過多，請稍後再試',
+  '当前服务器在线人数已满，请稍后再试或先体验单机模式':
+    '目前伺服器線上人數已滿，請稍後再試或先體驗單機模式',
   '登录已过期，请重新登录': '登入已過期，請重新登入',
   '无法连接到服务器，请确认服务端与 MongoDB 已启动，或选择单机模式':
     '無法連線到伺服器，請確認服務端與 MongoDB 已啟動，或選擇單機模式',
@@ -233,6 +237,8 @@ export function bootAuth(loader: GameLoaderController): void {
           return t('账号或密码错误');
         case 'RATE_LIMITED':
           return t('尝试次数过多，请稍后再试');
+        case 'SERVER_FULL':
+          return t('当前服务器在线人数已满，请稍后再试或先体验单机模式');
         case 'INVALID_INPUT':
           return t('输入有误');
         case 'DISCONNECTED':
@@ -905,6 +911,13 @@ export function bootAuth(loader: GameLoaderController): void {
           showGate('login', t('登录已过期，请重新登录'));
           return;
         }
+        if (err instanceof GameClientError && err.code === 'SERVER_FULL') {
+          bridge?.switchToOfflineSave();
+          bridge?.onSaveReloaded();
+          bridge?.onAuthStateChanged();
+          showGate('login', messageFor(err));
+          return;
+        }
         reconnectDelay = Math.min(reconnectDelay * 2, 15000);
         scheduleReconnect();
       }
@@ -953,6 +966,10 @@ export function bootAuth(loader: GameLoaderController): void {
         if (err instanceof GameClientError && err.code === 'INVALID_CREDENTIALS') {
           local.set(TOKEN_KEY, null);
           setView('login', t('登录已过期，请重新登录'));
+          return;
+        }
+        if (err instanceof GameClientError && err.code === 'SERVER_FULL') {
+          setView('login', messageFor(err));
           return;
         }
         setView('login');

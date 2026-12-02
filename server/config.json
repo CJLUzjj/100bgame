@@ -11,6 +11,7 @@
     "authSource": "admin"
   },
   "uidStart": 10001,
+  "maxOnlinePlayers": 500,
   "maxPayloadBytes": 2097152,
   "heartbeatIntervalMs": 30000,
   "autoSaveIntervalMs": 15000,

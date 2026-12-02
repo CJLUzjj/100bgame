@@ -461,6 +461,7 @@ export type ErrorCode =
   | 'UNAUTHORIZED'
   | 'NOT_FOUND'
   | 'RATE_LIMITED'
+  | 'SERVER_FULL'
   | 'VERSION_CONFLICT'
   | 'INTERNAL_ERROR';
 

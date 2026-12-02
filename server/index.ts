@@ -116,6 +116,7 @@ async function main(): Promise<void> {
               ok: true,
               sessions: ctx.sessions.size,
               players: ctx.players.onlineCount,
+              maxOnlinePlayers: config.maxOnlinePlayers,
               accounts,
             }),
           );
@@ -223,7 +224,7 @@ async function main(): Promise<void> {
 
   http.listen(config.port, config.host, () => {
     log.info(
-      `listening on ws://${config.host}:${config.port}${config.wsPath} (mongo: ${redactMongoUri(config.mongoUri)}/${config.mongoDbName}, autosave: ${config.autoSaveIntervalMs}ms)`,
+      `listening on ws://${config.host}:${config.port}${config.wsPath} (mongo: ${redactMongoUri(config.mongoUri)}/${config.mongoDbName}, maxOnline: ${config.maxOnlinePlayers}, autosave: ${config.autoSaveIntervalMs}ms)`,
     );
   });
 

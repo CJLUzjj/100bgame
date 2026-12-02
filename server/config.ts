@@ -20,6 +20,7 @@ interface ServerConfigFile {
   wsPath?: string;
   mongo?: MongoConfigFile;
   uidStart?: number;
+  maxOnlinePlayers?: number;
   dataDir?: string;
   maxPayloadBytes?: number;
   heartbeatIntervalMs?: number;
@@ -140,6 +141,8 @@ export const config = {
   mongoDbName: nonEmptyString('MONGO_DB_NAME', file.mongo?.dbName, 'card_game'),
   /** 玩家自增 UID 起始值（首次初始化计数器时生效） */
   uidStart: positiveInt('UID_START', file.uidStart, 10001),
+  /** 服务器允许同时在线的最大登录玩家数（超过后拒绝新登录/注册） */
+  maxOnlinePlayers: positiveInt('MAX_ONLINE_PLAYERS', file.maxOnlinePlayers, 500),
   /** 数据持久化目录（保留用于兼容本地数据目录配置） */
   dataDir: resolve(nonEmptyString('DATA_DIR', file.dataDir, resolve(import.meta.dirname, 'data'))),
   /** 单条消息最大字节数（默认 2MB，支持携带完整卡牌存档同步） */
