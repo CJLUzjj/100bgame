@@ -265,6 +265,8 @@ export interface PvpRecord {
   rounds: number;
   direction?: 'attack' | 'defense';
   isFriendMatch?: boolean;
+  tacticId?: string;
+  weekRuleId?: string;
 }
 
 export interface PvpSaveState {

@@ -207,6 +207,8 @@ export interface PvpBattleLogDTO {
   defenderRatingAfter: number;
   rounds: number;
   isFriendMatch: boolean;
+  tacticId?: string;
+  weekRuleId?: string;
 }
 
 export interface PvpLeaderboardEntryDTO {
@@ -453,6 +455,8 @@ export interface ClientPayloadMap {
     attackerDelta: number;
     rounds: number;
     isFriendMatch?: boolean;
+    tacticId?: string;
+    weekRuleId?: string;
   };
 }
 

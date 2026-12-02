@@ -8,7 +8,6 @@ import type {
 } from '../../server/protocol.ts';
 import type { PersonSnapshot, PvpRecord, PvpSlotCard } from '../types';
 import {
-  ARENA_BUDGET,
   autoBuildLineup,
   buildBattleUnit,
   calcRatingDelta,
@@ -17,8 +16,11 @@ import {
   ERA_BUCKET_LABELS,
   formatRarityKey,
   generateBotOpponents,
+  getCurrentWeeklyRule,
+  getEffectiveArenaBudget,
   lineupTotalCost,
   MAX_LINEUP_SLOTS,
+  pickTacticChoices,
   ratingTierInfo,
   resolveSlotPerson,
   simulateBattle,
@@ -26,8 +28,11 @@ import {
   type AsyncOpponent,
   type BattleEvent,
   type BattleReport,
+  type BattleTacticId,
+  type BattleTacticMeta,
   type BattleUnitSnapshot,
   type UnitStateSnapshot,
+  type WeeklyRuleMeta,
 } from '../core/battle';
 import { LANG } from '../core/i18n';
 import { commitSave, loadCollectedPerson, save } from '../core/save';
@@ -160,6 +165,7 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
   let serverState: PvpStatePayload | null = null;
   let opponents: AsyncOpponent[] = [];
   let matchSeed = Math.floor(Date.now() % 1000000);
+  let selectedTacticId: BattleTacticId | undefined;
   let loading = false;
   let matching = false;
   let noticeMsg = '';
@@ -172,6 +178,15 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
 
   const isVisible = (): boolean => !container.hidden;
   const isOnline = (): boolean => !!transport?.isOnline();
+  const currentWeekRule = (): WeeklyRuleMeta => getCurrentWeeklyRule();
+  const currentArenaBudget = (): number => getEffectiveArenaBudget(currentWeekRule());
+  const getTacticOptions = (): BattleTacticMeta[] => {
+    const choices = pickTacticChoices(matchSeed + Math.floor(Date.now() / (7 * 24 * 3600 * 1000)));
+    if (!selectedTacticId || !choices.some((c) => c.id === selectedTacticId)) {
+      selectedTacticId = choices[0]?.id;
+    }
+    return choices;
+  };
 
   function showNotice(msg: string, isError = false): void {
     noticeMsg = msg;
@@ -228,9 +243,10 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
   /** 确保玩家在拥有卡片时至少有一套默认阵容，开箱即战 */
   function ensureDefaultLineups(): void {
     if (!save.keys.length) return;
+    const budget = currentArenaBudget();
     let changed = false;
     if (!save.pvp.attackLineup.length) {
-      save.pvp.attackLineup = autoBuildLineup(save.keys, save.cardWishes, save.nameOverrides, ARENA_BUDGET);
+      save.pvp.attackLineup = autoBuildLineup(save.keys, save.cardWishes, save.nameOverrides, budget);
       changed = true;
     }
     if (!save.pvp.defenseLineup.length && save.pvp.attackLineup.length) {
@@ -335,6 +351,8 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
       myRatingBefore?: number;
       presetDelta?: number;
       presetRatingAfter?: number;
+      tacticId?: string;
+      weekRuleId?: string;
     } = {},
   ): void {
     const myLineup = opts.myLineup ?? save.pvp.attackLineup;
@@ -344,9 +362,11 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
       render();
       return;
     }
+    const activeRule = currentWeekRule();
+    const activeBudget = getEffectiveArenaBudget(activeRule);
     const totalCost = lineupTotalCost(myLineup);
-    if (!opts.isReplay && totalCost > ARENA_BUDGET) {
-      showNotice(`进攻阵容超出预算 (${totalCost} / ${ARENA_BUDGET})，请调整后再出战`, true);
+    if (!opts.isReplay && totalCost > activeBudget) {
+      showNotice(`进攻阵容超出本周预算 (${totalCost} / ${activeBudget})，请调整后再出战`, true);
       tab = 'lineup';
       lineupKind = 'attack';
       render();
@@ -360,7 +380,14 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
     stopBattleTimer();
     battleSynergy = null;
     const seed = opts.seed ?? ((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0 || 1);
-    const report = simulateBattle(myLineup, opponent.lineup, seed);
+    const tacticId = opts.isReplay
+      ? opts.tacticId
+      : (opts.tacticId ?? getTacticOptions().find((c) => c.id === selectedTacticId)?.id ?? getTacticOptions()[0]?.id);
+    const weekRuleId = opts.isReplay ? opts.weekRuleId : (opts.weekRuleId ?? activeRule.id);
+    const report = simulateBattle(myLineup, opponent.lineup, seed, undefined, undefined, {
+      tacticId,
+      weekRuleId,
+    });
     const myRatingBefore = opts.myRatingBefore ?? getMyRating();
     const result: 'win' | 'loss' | 'draw' =
       report.winner === 'A' ? 'win' : report.winner === 'B' ? 'loss' : 'draw';
@@ -388,6 +415,8 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
         alive: true,
         atkBuff: 0,
         atkDebuff: 0,
+        vulnerable: 0,
+        grievous: 0,
         undyingUsed: false,
       };
     }
@@ -458,6 +487,8 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
       rounds: b.report.rounds,
       direction: 'attack',
       ...(b.isFriendMatch ? { isFriendMatch: true } : {}),
+      ...(b.report.tacticId ? { tacticId: b.report.tacticId } : {}),
+      weekRuleId: b.report.weekRule.id,
     };
     save.pvp.history = [record, ...save.pvp.history].slice(0, 25);
     persistPvpLocal();
@@ -476,6 +507,8 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
           attackerDelta: b.ratingDelta,
           rounds: b.report.rounds,
           isFriendMatch: b.isFriendMatch,
+          ...(b.report.tacticId ? { tacticId: b.report.tacticId } : {}),
+          weekRuleId: b.report.weekRule.id,
         })
         .then((res) => {
           if (serverState) {
@@ -570,6 +603,13 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
     } else if (ev.type === 'fatigue') {
       battle.callout = ev.text;
       battle.calloutKind = 'fatigue';
+    } else if (ev.type === 'tactic') {
+      for (const uid of ev.targetUids ?? []) {
+        battle.floaters.push({ uid, text: '战术 ✨', kind: 'shield' });
+      }
+      battle.callout = ev.text;
+      battle.calloutKind = 'skill';
+      sfx('flip');
     } else {
       battle.callout = ev.text;
       battle.calloutKind = 'normal';
@@ -665,6 +705,11 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
       if (shFill) shFill.style.width = `${shieldPct}%`;
       if (enFill) enFill.style.width = `${enPct}%`;
       if (hpTxt) hpTxt.textContent = st.alive ? `${st.hp}${st.shield > 0 ? `+${st.shield}` : ''}` : '阵亡';
+
+      const statusHost = tile.querySelector<HTMLElement>('.pvp-unit-statuses');
+      if (statusHost) {
+        statusHost.innerHTML = renderUnitStatuses(st);
+      }
 
       // 飘字
       const fxHost = tile.querySelector<HTMLElement>('.pvp-unit-fx');
@@ -829,6 +874,16 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
 
   /* ===================== 渲染：战斗舞台 ===================== */
 
+  function renderUnitStatuses(st: UnitStateSnapshot | undefined): string {
+    if (!st || !st.alive) return '';
+    const badges: string[] = [];
+    if (st.atkBuff > 0) badges.push('<i class="pvp-st is-buff">攻↑</i>');
+    if (st.atkDebuff > 0) badges.push('<i class="pvp-st is-debuff">攻↓</i>');
+    if (st.vulnerable > 0) badges.push('<i class="pvp-st is-vuln">易伤</i>');
+    if (st.grievous > 0) badges.push('<i class="pvp-st is-griev">重伤</i>');
+    return badges.join('');
+  }
+
   function renderUnitTile(u: BattleUnitSnapshot, st: UnitStateSnapshot | undefined): string {
     const rarity = formatRarityKey(u.person.tier);
     const hp = st?.hp ?? u.stats.maxHp;
@@ -851,6 +906,7 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
         <canvas width="84" height="44" data-pvp-canvas="${u.uid}"></canvas>
         <span class="pvp-unit-tag ${rarity}">${rarity}</span>
         <span class="pvp-unit-role">${esc(u.primarySkill.badge)}</span>
+        <div class="pvp-unit-statuses">${renderUnitStatuses(st)}</div>
       </div>
       <div class="pvp-unit-name">${esc(nameOf(u.person))}</div>
       <div class="pvp-bars">
@@ -1010,6 +1066,9 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
     const myLineup = save.pvp.attackLineup;
     const myUnits = myLineup.map((c) => buildBattleUnit(c, 'A'));
     const myCost = myUnits.reduce((s, u) => s + u.stats.cost, 0);
+    const weekRule = currentWeekRule();
+    const budget = getEffectiveArenaBudget(weekRule);
+    const tactics = getTacticOptions();
     const mySyns = computeTeamSynergies(myUnits).synergies;
     const focusedMatchSyn = mySyns.find((s) => s.id === focusedSynergyId) ?? null;
 
@@ -1017,7 +1076,7 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
       ? `<section class="social-card pvp-my-team">
           <div class="social-sec-head">
             <h3>当前出战阵容</h3>
-            <span class="pvp-budget-pill${myCost > ARENA_BUDGET ? ' over' : ''}">${t('预算')} ${myCost} / ${ARENA_BUDGET}</span>
+            <span class="pvp-budget-pill${myCost > budget ? ' over' : ''}">${t('预算')} ${myCost} / ${budget}</span>
           </div>
           <div class="pvp-mini-lineup">
             ${[0, 1, 2, 3, 4]
@@ -1090,6 +1149,37 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
           .join('')
       : `<p class="social-empty-inline">${matching ? '正在搜寻同分段对手…' : '暂无对手，点击上方刷新匹配'}</p>`;
 
+    const weekBanner = `<section class="social-card pvp-week-banner">
+      <div class="pvp-week-head">
+        <span class="pvp-week-badge">本周法则 · ${esc(weekRule.badge)}</span>
+        <b>${esc(weekRule.name)}</b>
+      </div>
+      <p class="pvp-week-desc">${esc(weekRule.desc)}</p>
+    </section>`;
+
+    const tacticBar = save.keys.length
+      ? `<section class="social-card pvp-tactic-card">
+          <div class="social-sec-head">
+            <h3>临场战术（3 选 1）</h3>
+            <span class="social-hint">出战前点击切换</span>
+          </div>
+          <div class="pvp-tactic-list">
+            ${tactics
+              .map((tc) => {
+                const active = tc.id === selectedTacticId;
+                return `<button type="button" class="pvp-tactic-btn${active ? ' active' : ''}" data-act="select-tactic" data-tactic="${tc.id}">
+                  <div class="pvp-tactic-top">
+                    <span class="pvp-tactic-badge">${esc(tc.badge)}</span>
+                    <b>${esc(tc.name)}</b>
+                  </div>
+                  <p>${esc(tc.desc)}</p>
+                </button>`;
+              })
+              .join('')}
+          </div>
+        </section>`
+      : '';
+
     return `<section class="social-card pvp-hero-card">
         <div class="pvp-hero-top">
           <div class="pvp-rank-crest" style="--tier-c:${tier.color}">
@@ -1114,11 +1204,13 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
           <button type="button" class="social-outline-btn" data-act="refresh-match" ${matching ? 'disabled' : ''}>${matching ? '匹配中…' : t('刷新对手')}</button>
         </div>
       </section>
+      ${weekBanner}
       ${myTeamPreview}
+      ${tacticBar}
       <section class="social-card">
         <div class="social-sec-head">
           <h3>异步对手</h3>
-          <span class="social-hint">600 预算帽 · 随时开战</span>
+          <span class="social-hint">${budget} 预算帽 · 随时开战</span>
         </div>
         <div class="pvp-opp-list">${oppCards}</div>
       </section>`;
@@ -1191,9 +1283,10 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
   function renderLineupTab(): string {
     const lineup = getActiveLineup();
     const units = lineup.map((c) => buildBattleUnit(c, 'A'));
+    const budget = currentArenaBudget();
     const totalCost = units.reduce((s, u) => s + u.stats.cost, 0);
     const totalPower = units.reduce((s, u) => s + u.stats.power, 0);
-    const budgetPct = Math.min(100, Math.round((totalCost / ARENA_BUDGET) * 100));
+    const budgetPct = Math.min(100, Math.round((totalCost / budget) * 100));
     const synMod = computeTeamSynergies(units);
     const focusedSyn = synMod.synergies.find((s) => s.id === focusedSynergyId) ?? null;
     const selectedUnit = units.find((u) => u.slot === selectedSlot) ?? null;
@@ -1287,6 +1380,20 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
             <span class="pvp-skill-badge">${esc(selectedUnit.primarySkill.badge)} · ${esc(selectedUnit.primarySkill.name)}</span>
             <span>${esc(selectedUnit.primarySkill.summary)}（源自「${esc(selectedUnit.primarySkill.tagName)}」）</span>
           </div>
+          ${
+            selectedUnit.passiveTraits.length
+              ? `<div class="pvp-insp-passives">
+                  ${selectedUnit.passiveTraits
+                    .map(
+                      (pt) => `<div class="pvp-insp-passive">
+                        <span class="pvp-passive-badge">副被动 · ${esc(pt.label)}</span>
+                        <span>${esc(pt.desc)}（源自「${esc(pt.talentName)}」）</span>
+                      </div>`,
+                    )
+                    .join('')}
+                </div>`
+              : ''
+          }
           ${unitSynergiesHtml}
           ${
             selectedUnit.hasWishBurst
@@ -1315,10 +1422,10 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
 
         <div class="pvp-budget-box">
           <div class="pvp-budget-row">
-            <span>${t('预算')} <b class="${totalCost > ARENA_BUDGET ? 'over' : ''}">${totalCost} / ${ARENA_BUDGET}</b></span>
+            <span>${t('预算')} <b class="${totalCost > budget ? 'over' : ''}">${totalCost} / ${budget}</b></span>
             <span>总战力 <b>${totalPower}</b></span>
           </div>
-          <div class="pvp-budget-track"><i class="${totalCost > ARENA_BUDGET ? 'over' : ''}" style="width:${budgetPct}%"></i></div>
+          <div class="pvp-budget-track"><i class="${totalCost > budget ? 'over' : ''}" style="width:${budgetPct}%"></i></div>
         </div>
 
         <div class="pvp-formation">
@@ -1807,16 +1914,27 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
       return;
     }
 
+    if (act === 'select-tactic') {
+      const tid = btn.dataset.tactic as BattleTacticId | undefined;
+      if (tid) {
+        selectedTacticId = tid;
+        sfx('tick');
+        render();
+      }
+      return;
+    }
+
     if (act === 'auto-lineup') {
       if (!save.keys.length) {
         showNotice('请先开包收录卡片', true);
         return;
       }
-      const next = autoBuildLineup(save.keys, save.cardWishes, save.nameOverrides, ARENA_BUDGET);
+      const budget = currentArenaBudget();
+      const next = autoBuildLineup(save.keys, save.cardWishes, save.nameOverrides, budget);
       setActiveLineup(lineupKind, next);
       persistPvpLocal();
       sfx('flip');
-      showNotice(`已智能配置 ${next.length} 人阵（费用 ${lineupTotalCost(next)} / ${ARENA_BUDGET}）`);
+      showNotice(`已智能配置 ${next.length} 人阵（费用 ${lineupTotalCost(next)} / ${budget}）`);
       render();
       return;
     }
@@ -1838,9 +1956,10 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
         showNotice('阵容不能为空', true);
         return;
       }
+      const budget = currentArenaBudget();
       const cost = lineupTotalCost(def);
-      if (cost > ARENA_BUDGET) {
-        showNotice(`防守阵容超出预算 (${cost} / ${ARENA_BUDGET})，请精简后再发布`, true);
+      if (cost > budget) {
+        showNotice(`防守阵容超出本周预算 (${cost} / ${budget})，请精简后再发布`, true);
         return;
       }
       save.pvp.defenseLineup = def.map((c) => ({ ...c }));
@@ -1851,13 +1970,13 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
           .savePvpDefense(save.pvp.defenseLineup, cost)
           .then((profile) => {
             if (serverState) serverState = { ...serverState, profile };
-            showNotice(`防守阵容已发布到全服竞技场（费用 ${cost} / ${ARENA_BUDGET}）`);
+            showNotice(`防守阵容已发布到全服竞技场（费用 ${cost} / ${budget}）`);
           })
           .catch((err) => {
             showNotice(err instanceof Error ? err.message : '发布防守阵容失败', true);
           });
       } else {
-        showNotice(`阵容已保存（费用 ${cost} / ${ARENA_BUDGET}）`);
+        showNotice(`阵容已保存（费用 ${cost} / ${budget}）`);
       }
       return;
     }
@@ -1910,9 +2029,10 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
         ...(save.nameOverrides[key] ? { nameOverride: save.nameOverrides[key] } : {}),
       };
       const candidateLineup = [...nextWithoutSlot, nextCard];
+      const budget = currentArenaBudget();
       const nextCost = lineupTotalCost(candidateLineup);
-      if (nextCost > ARENA_BUDGET) {
-        showNotice(`超出 600 预算帽（将达 ${nextCost} 费），可先替换高费卡`, true);
+      if (nextCost > budget) {
+        showNotice(`超出本周 ${budget} 预算帽（将达 ${nextCost} 费），可先替换高费卡`, true);
         return;
       }
       setActiveLineup(lineupKind, candidateLineup);
@@ -1957,6 +2077,8 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
             myRatingBefore: log.attackerRatingAfter - log.attackerDelta,
             presetDelta: log.attackerDelta,
             presetRatingAfter: log.attackerRatingAfter,
+            tacticId: log.tacticId,
+            weekRuleId: log.weekRuleId,
           });
         } else {
           startBattle(
@@ -1975,6 +2097,8 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
               myRatingBefore: log.attackerRatingAfter - log.attackerDelta,
               presetDelta: log.attackerDelta,
               presetRatingAfter: log.attackerRatingAfter,
+              tacticId: log.tacticId,
+              weekRuleId: log.weekRuleId,
             },
           );
         }
@@ -2002,6 +2126,8 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
             myRatingBefore: localRec.ratingAfter - localRec.ratingDelta,
             presetDelta: localRec.ratingDelta,
             presetRatingAfter: localRec.ratingAfter,
+            tacticId: localRec.tacticId,
+            weekRuleId: localRec.weekRuleId,
           },
         );
       }
@@ -2037,6 +2163,8 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
         myRatingBefore: b.myRatingBefore,
         presetDelta: b.ratingDelta,
         presetRatingAfter: b.ratingAfter,
+        tacticId: b.report.tacticId,
+        weekRuleId: b.report.weekRule.id,
       });
       return;
     }

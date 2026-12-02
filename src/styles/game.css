@@ -1635,4 +1635,34 @@ body.batch-mode #frame>main::-webkit-scrollbar-thumb{background:rgba(34,27,37,.2
 .batch-skip-btn:active{transform:translateY(2px)}
 @media(prefers-reduced-motion:reduce){.batch-card.entering,.batch-card.ceremony-landed{animation:none}}
 
+/* ---------- pvp weekly rules, tactics, passives & statuses ---------- */
+.pvp-week-banner{padding:10px 14px;background:linear-gradient(135deg,#f8f4e8,#efe8d6);border:1px solid #d6c59c}
+.pvp-week-head{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.pvp-week-badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:99px;font-size:11px;font-weight:750;color:#5c3d0b;background:#ebd49b}
+.pvp-week-head b{font-size:14px;color:#2c2214}
+.pvp-week-desc{margin:0;font-size:12px;color:#62523a;line-height:1.45}
+
+.pvp-tactic-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
+@media(max-width:600px){.pvp-tactic-list{grid-template-columns:1fr}}
+.pvp-tactic-btn{display:flex;flex-direction:column;gap:4px;text-align:left;padding:9px 10px;border-radius:10px;border:1px solid rgba(34,27,37,.12);background:#faf8f3;cursor:pointer;transition:transform .12s var(--ease),border-color .15s,background .15s,box-shadow .15s}
+.pvp-tactic-btn:hover{border-color:#b88c38;background:#fffdf7}
+.pvp-tactic-btn.active{border-color:#c88c24;background:linear-gradient(135deg,#fff9ea,#f8eccb);box-shadow:0 2px 8px -2px rgba(200,140,36,.32),inset 0 0 0 1px #d9a136}
+.pvp-tactic-top{display:flex;align-items:center;gap:6px}
+.pvp-tactic-badge{padding:1px 6px;border-radius:6px;font-size:10px;font-weight:750;color:#fff;background:#7c6548}
+.pvp-tactic-btn.active .pvp-tactic-badge{background:#c88c24}
+.pvp-tactic-top b{font-size:13px;color:#231b12}
+.pvp-tactic-btn p{margin:0;font-size:11px;color:#5f5342;line-height:1.35}
+
+.pvp-insp-passives{display:flex;flex-direction:column;gap:5px;margin-top:6px}
+.pvp-insp-passive{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 8px;border-radius:8px;background:rgba(124,82,201,.08);font-size:12px;color:#3b2d54}
+.pvp-passive-badge{padding:1px 6px;border-radius:5px;font-size:11px;font-weight:750;color:#fff;background:#7c52c9;white-space:nowrap}
+
+.pvp-unit-statuses{position:absolute;right:2px;bottom:2px;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:2px;pointer-events:none;z-index:3}
+.pvp-st{font-style:normal;font-size:9px;font-weight:800;line-height:1.1;padding:1px 3px;border-radius:4px;color:#fff;background:rgba(0,0,0,.65);box-shadow:0 1px 2px rgba(0,0,0,.35)}
+.pvp-st.is-buff{background:#2d8a56}
+.pvp-st.is-debuff{background:#73569e}
+.pvp-st.is-vuln{background:#c85a17}
+.pvp-st.is-griev{background:#a82443}
+.pvp-log-line.is-tactic{color:#8a5600;font-weight:700;background:rgba(200,140,36,.12);border-radius:4px;padding:2px 6px}
+
 

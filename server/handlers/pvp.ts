@@ -109,6 +109,15 @@ export const handlePvpReport: Handler<'pvp.report'> = async (ctx, session, paylo
       ? payload.rounds
       : 1;
 
+  const tacticId =
+    typeof payload.tacticId === 'string' && /^[a-z0-9_-]{1,32}$/i.test(payload.tacticId)
+      ? payload.tacticId
+      : undefined;
+  const weekRuleId =
+    typeof payload.weekRuleId === 'string' && /^[a-z0-9_-]{1,32}$/i.test(payload.weekRuleId)
+      ? payload.weekRuleId
+      : undefined;
+
   const res = await ctx.pvp.recordBattleReport(player, {
     opponentUid,
     opponentName,
@@ -120,6 +129,8 @@ export const handlePvpReport: Handler<'pvp.report'> = async (ctx, session, paylo
     attackerDelta,
     rounds,
     isFriendMatch: payload.isFriendMatch === true,
+    ...(tacticId ? { tacticId } : {}),
+    ...(weekRuleId ? { weekRuleId } : {}),
   });
 
   session.send('pvp.report.ok', res, reqId);

@@ -61,6 +61,47 @@ export interface BattleUnitStats {
   power: number;
 }
 
+export interface PassiveTraitMeta {
+  family: SkillFamily;
+  talentName: string;
+  label: string;
+  desc: string;
+}
+
+export type WeeklyRuleId =
+  | 'balanced'
+  | 'frugal'
+  | 'ancients'
+  | 'modern_rush'
+  | 'pierce_veil'
+  | 'high_stakes';
+
+export interface WeeklyRuleMeta {
+  id: WeeklyRuleId;
+  name: string;
+  badge: string;
+  desc: string;
+  budget: number;
+}
+
+export type BattleTacticId =
+  | 'focus_fame'
+  | 'blitz_charge'
+  | 'iron_bastion'
+  | 'triage_protocol';
+
+export interface BattleTacticMeta {
+  id: BattleTacticId;
+  name: string;
+  badge: string;
+  desc: string;
+}
+
+export interface BattleSimOptions {
+  tacticId?: BattleTacticId | string;
+  weekRuleId?: WeeklyRuleId | string;
+}
+
 export interface BattleUnitSnapshot {
   uid: string; // `${side}:${slot}`
   side: BattleSide;
@@ -73,6 +114,7 @@ export interface BattleUnitSnapshot {
   stats: BattleUnitStats;
   primarySkill: SkillMeta;
   activeTalents: { name: string; tier: number; family: SkillFamily; early?: boolean }[];
+  passiveTraits: PassiveTraitMeta[];
   hasWishBurst: boolean;
   isChild: boolean;
   isElder: boolean;
@@ -100,12 +142,15 @@ export interface UnitStateSnapshot {
   alive: boolean;
   atkBuff: number; // percentage e.g. 0.2
   atkDebuff: number;
+  vulnerable: number; // incoming dmg bonus e.g. 0.2
+  grievous: number; // healing reduction e.g. 0.45
   undyingUsed: boolean;
 }
 
 export type BattleEventType =
   | 'start'
   | 'round'
+  | 'tactic'
   | 'attack'
   | 'skill'
   | 'heal'
@@ -153,6 +198,8 @@ export interface BattleReport {
   seed: number;
   winner: BattleSide | 'draw';
   rounds: number;
+  weekRule: WeeklyRuleMeta;
+  tacticId?: BattleTacticId;
   unitsA: BattleUnitSnapshot[];
   unitsB: BattleUnitSnapshot[];
   synergiesA: ActiveSynergy[];
@@ -232,15 +279,136 @@ export const ERA_BUCKET_LABELS: Record<EraBucket, string> = {
 
 const FAMILY_META: Record<SkillFamily, { name: string; badge: string; summary: string }> = {
   martial: { name: '破阵猛击', badge: '武艺', summary: '高额单体破甲打击' },
-  strategy: { name: '洞察狙杀', badge: '智谋', summary: '锁定弱点并削弱敌攻' },
+  strategy: { name: '洞察狙杀', badge: '智谋', summary: '锁定弱点、减攻并施加易伤' },
   arts: { name: '盛世共鸣', badge: '艺术', summary: '鼓舞全队加攻并充能' },
   craft: { name: '巧工壁垒', badge: '营造', summary: '为友军构筑厚重护盾' },
   care: { name: '仁心回春', badge: '照护', summary: '治疗伤势最重的友军' },
   trade: { name: '合纵夺势', badge: '交涉', summary: '破盾并窃取敌方能量' },
-  tech: { name: '维度打击', badge: '科技', summary: '全体穿透真实伤害' },
+  tech: { name: '维度打击', badge: '科技', summary: '全体穿透并施加重伤减疗' },
   grit: { name: '不屈意志', badge: '坚韧', summary: '重击自愈并获一次锁血' },
   ordinary: { name: '凡人微光', badge: '平凡', summary: '全力一击并护体生盾' },
 };
+
+const PASSIVE_META: Record<Exclude<SkillFamily, 'ordinary'>, { label: string; desc: string }> = {
+  martial: { label: '武艺余威', desc: '暴击率 +8%，暴击时额外无视 15% 防御' },
+  strategy: { label: '谋定后动', desc: '普攻 40% 概率附加 1 回合易伤（+15% 承伤）' },
+  arts: { label: '余音绕梁', desc: '开局为最多 2 名友军额外提供 +12 初始能量' },
+  craft: { label: '巧工护心', desc: '每次行动后为最低血前排（或自身）加 6% 最大生命护盾' },
+  care: { label: '仁心守望', desc: '首次生命跌破 45% 时，急救自身与最低血友军 12% 生命' },
+  trade: { label: '精明算计', desc: '每次受击额外回复 8 点能量' },
+  tech: { label: '精密校准', desc: '攻击无视 15% 防御，普攻 35% 概率附加重伤（-45% 受疗）' },
+  grit: { label: '百折不挠', desc: '每损失 10% 生命，造成伤害 +3%（上限 +24%）' },
+};
+
+export const WEEKLY_RULES: WeeklyRuleMeta[] = [
+  {
+    id: 'balanced',
+    name: '常规纪元',
+    badge: '标准',
+    desc: '600 预算标准竞技，全时代与全流派自由博弈',
+    budget: ARENA_BUDGET,
+  },
+  {
+    id: 'frugal',
+    name: '简朴行囊',
+    badge: '480费',
+    desc: '本周预算帽降至 480，N/R 平民卡全属性 +15%',
+    budget: 480,
+  },
+  {
+    id: 'ancients',
+    name: '古风回响',
+    badge: '远古+',
+    desc: '公元 500 年前出生人物生命与攻击 +22%',
+    budget: ARENA_BUDGET,
+  },
+  {
+    id: 'modern_rush',
+    name: '极速浪潮',
+    badge: '现代+',
+    desc: '1900 年后出生人物速度 +20%、开局 +25 能量',
+    budget: ARENA_BUDGET,
+  },
+  {
+    id: 'pierce_veil',
+    name: '破阵之周',
+    badge: '混战',
+    desc: '无视前排 82% 挡刀保护，前后排按仇恨权重均匀受击',
+    budget: ARENA_BUDGET,
+  },
+  {
+    id: 'high_stakes',
+    name: '星耀盛宴',
+    badge: '720费',
+    desc: '本周预算帽升至 720，双方全员暴击率 +10%',
+    budget: 720,
+  },
+];
+
+const WEEK_EPOCH_MS = Date.UTC(2025, 0, 6);
+const WEEK_MS = 7 * 24 * 3600 * 1000;
+
+export function getCurrentWeeklyRule(nowMs = Date.now()): WeeklyRuleMeta {
+  const idx = Math.abs(Math.floor((nowMs - WEEK_EPOCH_MS) / WEEK_MS)) % WEEKLY_RULES.length;
+  return WEEKLY_RULES[idx]!;
+}
+
+export function getWeeklyRuleById(id?: string): WeeklyRuleMeta {
+  if (id) {
+    const found = WEEKLY_RULES.find((r) => r.id === id);
+    if (found) return found;
+  }
+  return getCurrentWeeklyRule();
+}
+
+export function getEffectiveArenaBudget(rule: WeeklyRuleMeta = getCurrentWeeklyRule()): number {
+  return rule.budget;
+}
+
+export const BATTLE_TACTICS: BattleTacticMeta[] = [
+  {
+    id: 'focus_fame',
+    name: '擒贼擒王',
+    badge: '集火',
+    desc: '前 3 回合优先锁定敌方名望最高者，对其伤害 +18%',
+  },
+  {
+    id: 'blitz_charge',
+    name: '先发制人',
+    badge: '先手',
+    desc: '开局我方全员 +25 能量，第 1 回合速度 +15%',
+  },
+  {
+    id: 'iron_bastion',
+    name: '固若金汤',
+    badge: '固守',
+    desc: '我方前排开局获 22% 最大生命护盾，第 1 回合承伤 -20%',
+  },
+  {
+    id: 'triage_protocol',
+    name: '生生不息',
+    badge: '续航',
+    desc: '第 4 回合开始时我方存活单位回血 14% 并净化减攻/易伤',
+  },
+];
+
+export function getBattleTactic(id?: string): BattleTacticMeta | undefined {
+  if (!id) return undefined;
+  return BATTLE_TACTICS.find((t) => t.id === id);
+}
+
+/** 根据种子从 4 个战术中抽取 3 个供战前 3 选 1 */
+export function pickTacticChoices(seed: number): BattleTacticMeta[] {
+  const rng = randomFor(Math.abs(seed) || 17, 0x9e3779b9);
+  const pool = BATTLE_TACTICS.slice();
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = pool[i]!;
+    pool[i] = pool[j]!;
+    pool[j] = tmp;
+  }
+  return pool.slice(0, 3);
+}
 
 const MARTIAL_RE =
   /爆发力|武术|拳击|摔跤|弓术|足球|篮球|乒乓球|运动|弹跳|握力|投掷|反应速度|身体协调|游泳|水性|攀登|驾驭|帆船|骑/;
@@ -336,6 +504,21 @@ export function buildBattleUnit(
     summary: meta.summary,
   };
 
+  const passiveTraits: PassiveTraitMeta[] = [];
+  const seenPassiveFamilies = new Set<SkillFamily>();
+  for (const sub of activeTalents.slice(1)) {
+    if (sub.family === 'ordinary' || seenPassiveFamilies.has(sub.family)) continue;
+    seenPassiveFamilies.add(sub.family);
+    const pMeta = PASSIVE_META[sub.family];
+    passiveTraits.push({
+      family: sub.family,
+      talentName: sub.name,
+      label: pMeta.label,
+      desc: pMeta.desc,
+    });
+    if (passiveTraits.length >= 2) break;
+  }
+
   // 名气高更容易吸引火力（“树大招风”），幼童在后排自带保护
   let aggro = (front ? 2.4 : 1.0) + sFame / 130;
   if (isChild && !front) aggro *= 0.35;
@@ -381,6 +564,7 @@ export function buildBattleUnit(
     },
     primarySkill,
     activeTalents,
+    passiveTraits,
     hasWishBurst,
     isChild,
     isElder,
@@ -640,6 +824,7 @@ export function computeTeamSynergies(units: BattleUnitSnapshot[]): TeamMod {
 interface RuntimeUnit {
   snap: BattleUnitSnapshot;
   mod: TeamMod;
+  passiveSet: Set<SkillFamily>;
   maxHp: number;
   hp: number;
   shield: number;
@@ -656,6 +841,11 @@ interface RuntimeUnit {
   atkBuffTurns: number;
   atkDebuff: number;
   atkDebuffTurns: number;
+  vulnerable: number;
+  vulnerableTurns: number;
+  grievous: number;
+  grievousTurns: number;
+  careEmergencyUsed: boolean;
   undyingReady: boolean;
   undyingUsed: boolean;
   wishUsed: boolean;
@@ -677,6 +867,8 @@ function captureStates(units: RuntimeUnit[]): Record<string, UnitStateSnapshot> 
       alive: u.alive,
       atkBuff: u.atkBuff,
       atkDebuff: u.atkDebuff,
+      vulnerable: u.vulnerable,
+      grievous: u.grievous,
       undyingUsed: u.undyingUsed,
     };
   }
@@ -684,14 +876,25 @@ function captureStates(units: RuntimeUnit[]): Record<string, UnitStateSnapshot> 
 }
 
 function effectiveAtk(u: RuntimeUnit): number {
-  return Math.max(10, u.atk * (1 + u.atkBuff - u.atkDebuff));
+  let base = u.atk * (1 + u.atkBuff - u.atkDebuff);
+  // 坚韧副被动：每损失 10% 生命，伤害 +3%（上限 +24%）
+  if (u.passiveSet.has('grit') && u.maxHp > 0) {
+    const lostRatio = Math.max(0, 1 - u.hp / u.maxHp);
+    const steps = Math.min(8, Math.floor(lostRatio * 10));
+    base *= 1 + steps * 0.03;
+  }
+  return Math.max(10, base);
 }
 
-function pickWeightedTarget(enemies: RuntimeUnit[], rng: () => number): RuntimeUnit {
+function pickWeightedTarget(
+  enemies: RuntimeUnit[],
+  rng: () => number,
+  ignoreFront = false,
+): RuntimeUnit {
   const alive = enemies.filter((e) => e.alive);
   const frontAlive = alive.filter((e) => e.snap.front);
-  // 若前排存活，82% 概率优先攻击前排，18% 穿透至后排（但受仇恨权重调节）
-  const pool = frontAlive.length && rng() < 0.82 ? frontAlive : alive;
+  // 若前排存活且非破阵周，82% 概率优先攻击前排，18% 穿透至后排（但受仇恨权重调节）
+  const pool = !ignoreFront && frontAlive.length && rng() < 0.82 ? frontAlive : alive;
   let total = 0;
   for (const e of pool) total += Math.max(0.2, e.snap.stats.aggro);
   let r = rng() * total;
@@ -700,6 +903,16 @@ function pickWeightedTarget(enemies: RuntimeUnit[], rng: () => number): RuntimeU
     if (r <= 0) return e;
   }
   return pool[pool.length - 1]!;
+}
+
+function pickMostFamousEnemy(enemies: RuntimeUnit[]): RuntimeUnit {
+  return enemies
+    .slice()
+    .sort(
+      (a, b) =>
+        b.snap.person.attributes[3]!.score - a.snap.person.attributes[3]!.score ||
+        b.atk - a.atk,
+    )[0]!;
 }
 
 /**
@@ -711,8 +924,12 @@ export function simulateBattle(
   seed: number,
   personsA?: PersonSnapshot[],
   personsB?: PersonSnapshot[],
+  options: BattleSimOptions = {},
 ): BattleReport {
   const rng = randomFor(Math.abs(seed) || 1, 0x51a9c3d7);
+  const weekRule = getWeeklyRuleById(options.weekRuleId);
+  const tactic = getBattleTactic(options.tacticId);
+  const ignoreFront = weekRule.id === 'pierce_veil';
 
   const unitsA = lineupA
     .slice(0, MAX_LINEUP_SLOTS)
@@ -727,19 +944,55 @@ export function simulateBattle(
   const modB = computeTeamSynergies(unitsB);
 
   const makeRuntime = (u: BattleUnitSnapshot, mod: TeamMod): RuntimeUnit => {
-    const maxHp = Math.round(u.stats.maxHp * (1 + mod.hpPct));
-    const atk = Math.round(u.stats.atk * (1 + mod.atkPct));
-    const def = Math.round(u.stats.def * (1 + mod.defPct));
-    const spd = Math.round(u.stats.spd * (1 + mod.spdPct));
-    const crit = clamp(u.stats.crit + mod.critAdd, 0.03, 0.65);
+    const passiveSet = new Set<SkillFamily>(u.passiveTraits.map((p) => p.family));
+    let hpMult = 1 + mod.hpPct;
+    let atkMult = 1 + mod.atkPct;
+    let defMult = 1 + mod.defPct;
+    let spdMult = 1 + mod.spdPct;
+    let critAdd = mod.critAdd + (passiveSet.has('martial') ? 0.08 : 0);
+    let bonusEnergy = 0;
+
+    // 每周时空法则加成
+    if (weekRule.id === 'frugal' && u.person.tier <= 1) {
+      hpMult += 0.15;
+      atkMult += 0.15;
+      defMult += 0.15;
+      spdMult += 0.15;
+    } else if (
+      weekRule.id === 'ancients' &&
+      (u.eraBucket === 'ancient' || u.eraBucket === 'antiquity')
+    ) {
+      hpMult += 0.22;
+      atkMult += 0.22;
+    } else if (weekRule.id === 'modern_rush' && u.eraBucket === 'modern') {
+      spdMult += 0.2;
+      bonusEnergy += 25;
+    } else if (weekRule.id === 'high_stakes') {
+      critAdd += 0.1;
+    }
+
+    // 战前战术指令（仅作用于进攻方 A）
+    if (u.side === 'A' && tactic?.id === 'blitz_charge') {
+      bonusEnergy += 25;
+    }
+
+    const maxHp = Math.round(u.stats.maxHp * hpMult);
+    const atk = Math.round(u.stats.atk * atkMult);
+    const def = Math.round(u.stats.def * defMult);
+    const spd = Math.round(u.stats.spd * spdMult);
+    const crit = clamp(u.stats.crit + critAdd, 0.03, 0.72);
     const dodge = clamp(u.stats.dodge + mod.dodgeAdd, 0.02, 0.35);
-    const startEnergy = clamp(mod.startEnergy + (u.hasEarlyTalent ? 45 : 0), 0, 95);
+    const startEnergy = clamp(mod.startEnergy + (u.hasEarlyTalent ? 45 : 0) + bonusEnergy, 0, 95);
+    const tacticShield =
+      u.side === 'A' && tactic?.id === 'iron_bastion' && u.front ? Math.round(maxHp * 0.22) : 0;
+
     return {
       snap: u,
       mod,
+      passiveSet,
       maxHp,
       hp: maxHp,
-      shield: u.stats.initShield,
+      shield: u.stats.initShield + tacticShield,
       atk,
       def,
       spd,
@@ -753,6 +1006,11 @@ export function simulateBattle(
       atkBuffTurns: 0,
       atkDebuff: 0,
       atkDebuffTurns: 0,
+      vulnerable: 0,
+      vulnerableTurns: 0,
+      grievous: 0,
+      grievousTurns: 0,
+      careEmergencyUsed: false,
       undyingReady: u.primarySkill.family === 'grit' && u.primarySkill.tier >= 2,
       undyingUsed: false,
       wishUsed: false,
@@ -766,6 +1024,17 @@ export function simulateBattle(
   const rtA = unitsA.map((u) => makeRuntime(u, modA));
   const rtB = unitsB.map((u) => makeRuntime(u, modB));
   const all = [...rtA, ...rtB];
+
+  // 艺术副被动（余音绕梁）：开局为最多 2 名其他友军额外提供 +12 初始能量
+  for (const team of [rtA, rtB]) {
+    for (const u of team) {
+      if (!u.passiveSet.has('arts')) continue;
+      const others = team.filter((a) => a !== u).slice(0, 2);
+      for (const ally of others) {
+        ally.energy = Math.min(95, ally.energy + 12);
+      }
+    }
+  }
 
   // 把羁绊加成后的最终 maxHp/atk 写回初始快照用于 UI 展示
   for (const rt of all) {
@@ -795,11 +1064,43 @@ export function simulateBattle(
   const enemiesOf = (side: BattleSide) => (side === 'A' ? rtB : rtA);
   const aliveCount = (list: RuntimeUnit[]) => list.filter((u) => u.alive).length;
 
+  const healUnit = (target: RuntimeUnit, rawAmount: number, healer?: RuntimeUnit): number => {
+    if (!target.alive || rawAmount <= 0) return 0;
+    const mult = target.grievous > 0 ? Math.max(0.2, 1 - target.grievous) : 1;
+    const effective = Math.max(1, Math.round(rawAmount * mult));
+    const actual = Math.min(target.maxHp - target.hp, effective);
+    target.hp = Math.min(target.maxHp, target.hp + effective);
+    if (healer && actual > 0) healer.healingDone += actual;
+    return Math.max(0, actual);
+  };
+
+  const pickTargetFor = (actor: RuntimeUnit, enemies: RuntimeUnit[]): RuntimeUnit => {
+    if (actor.snap.side === 'A' && tactic?.id === 'focus_fame' && round <= 3) {
+      return pickMostFamousEnemy(enemies);
+    }
+    return pickWeightedTarget(enemies, rng, ignoreFront);
+  };
+
   pushEvent({
     round: 1,
     type: 'start',
     text: `对决开始！我方 ${rtA.length} 人 vs 对手 ${rtB.length} 人`,
   });
+
+  if (weekRule.id !== 'balanced') {
+    pushEvent({
+      round: 1,
+      type: 'tactic',
+      text: `🌌 本周法则【${weekRule.name}】：${weekRule.desc}`,
+    });
+  }
+  if (tactic) {
+    pushEvent({
+      round: 1,
+      type: 'tactic',
+      text: `🚩 我方战术【${tactic.name}】：${tactic.desc}`,
+    });
+  }
 
   const applyDamage = (
     attacker: RuntimeUnit | null,
@@ -838,9 +1139,29 @@ export function simulateBattle(
     }
 
     if (!opts.isFatigue) {
-      const pen = clamp((attacker?.mod.armorPen ?? 0) + (opts.ignoreDefRatio ?? 0), 0, 0.85);
+      const passivePen =
+        (attacker?.passiveSet.has('tech') ? 0.15 : 0) +
+        (crit && attacker?.passiveSet.has('martial') ? 0.15 : 0);
+      const pen = clamp((attacker?.mod.armorPen ?? 0) + (opts.ignoreDefRatio ?? 0) + passivePen, 0, 0.85);
       const effDef = target.def * (1 - pen);
       dmg *= 100 / (100 + effDef);
+      if (target.vulnerable > 0) {
+        dmg *= 1 + target.vulnerable;
+      }
+      if (
+        attacker &&
+        attacker.snap.side === 'A' &&
+        tactic?.id === 'focus_fame' &&
+        round <= 3
+      ) {
+        const aliveEnemies = enemiesOf('A').filter((e) => e.alive);
+        if (aliveEnemies.length && target === pickMostFamousEnemy(aliveEnemies)) {
+          dmg *= 1.18;
+        }
+      }
+      if (target.snap.side === 'A' && tactic?.id === 'iron_bastion' && round === 1) {
+        dmg *= 0.8;
+      }
       if (round >= FATIGUE_START_ROUND) {
         dmg *= 1 + (round - FATIGUE_START_ROUND + 1) * 0.18;
       }
@@ -862,12 +1183,12 @@ export function simulateBattle(
       attacker.damageDealt += totalDmg;
       if (attacker.mod.lifesteal > 0 && remainingDmg > 0) {
         const ls = Math.max(1, Math.round(remainingDmg * attacker.mod.lifesteal));
-        attacker.hp = Math.min(attacker.maxHp, attacker.hp + ls);
-        attacker.healingDone += ls;
+        healUnit(attacker, ls, attacker);
       }
     }
     if (!opts.isFatigue) {
-      target.energy = Math.min(100, target.energy + 20);
+      const energyGain = 20 + (target.passiveSet.has('trade') ? 8 : 0);
+      target.energy = Math.min(100, target.energy + energyGain);
     }
 
     // 锁血检查
@@ -906,6 +1227,33 @@ export function simulateBattle(
       });
     }
 
+    // 照护副被动（仁心守望）：首次生命跌破 45% 时急救自身与最低血友军
+    if (
+      target.hp > 0 &&
+      target.hp <= target.maxHp * 0.45 &&
+      target.passiveSet.has('care') &&
+      !target.careEmergencyUsed &&
+      !opts.isFatigue
+    ) {
+      target.careEmergencyUsed = true;
+      const healAmt = Math.round(target.maxHp * 0.12);
+      const lowestAlly = alliesOf(target.snap.side)
+        .filter((a) => a.alive && a !== target)
+        .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+      const healedTargets = lowestAlly ? [target, lowestAlly] : [target];
+      for (const ht of healedTargets) {
+        healUnit(ht, healAmt, target);
+      }
+      pushEvent({
+        round,
+        type: 'heal',
+        actorUid: target.snap.uid,
+        targetUids: healedTargets.map((t) => t.snap.uid),
+        value: healAmt,
+        text: `💚 ${target.snap.displayName} 触发被动【仁心守望】，急救 ${healedTargets.map((t) => t.snap.displayName).join('、')}！`,
+      });
+    }
+
     // 反伤
     if (attacker && attacker.alive && target.mod.thorns > 0 && !opts.isFatigue && remainingDmg > 0) {
       const thornDmg = Math.max(1, Math.round(remainingDmg * target.mod.thorns));
@@ -935,9 +1283,7 @@ export function simulateBattle(
             let totalHeal = 0;
             for (const ally of livingAllies) {
               const h = Math.round(ally.maxHp * 0.14);
-              ally.hp = Math.min(ally.maxHp, ally.hp + h);
-              totalHeal += h;
-              target.healingDone += h;
+              totalHeal += healUnit(ally, h, target);
             }
             pushEvent({
               round,
@@ -980,7 +1326,7 @@ export function simulateBattle(
 
     switch (skill.family) {
       case 'martial': {
-        const target = pickWeightedTarget(enemies, rng);
+        const target = pickTargetFor(actor, enemies);
         applyDamage(actor, target, baseAtk * 1.48 * tierScale, {
           ignoreDefRatio: 0.35,
           canDodge: true,
@@ -991,12 +1337,14 @@ export function simulateBattle(
         break;
       }
       case 'strategy': {
-        // 锁定残血或最高攻敌方
+        // 锁定残血或最高攻敌方，施加减攻与易伤
         const target = enemies
           .slice()
           .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp || b.atk - a.atk)[0]!;
         target.atkDebuff = Math.max(target.atkDebuff, 0.18);
         target.atkDebuffTurns = Math.max(target.atkDebuffTurns, 2);
+        target.vulnerable = Math.max(target.vulnerable, 0.2);
+        target.vulnerableTurns = Math.max(target.vulnerableTurns, 2);
         applyDamage(actor, target, baseAtk * 1.38 * tierScale, {
           ignoreDefRatio: 0.2,
           canDodge: false,
@@ -1022,7 +1370,7 @@ export function simulateBattle(
           skillFamily: 'arts',
           text: `${actor.snap.displayName} 施放【${skill.name}】，全体友军攻击 +${Math.round(boost * 100)}% 并充能！`,
         });
-        const target = pickWeightedTarget(enemies, rng);
+        const target = pickTargetFor(actor, enemies);
         applyDamage(actor, target, baseAtk * 0.92 * tierScale, {
           canDodge: true,
           canCrit: true,
@@ -1059,9 +1407,7 @@ export function simulateBattle(
           .slice(0, 2);
         const healVal = Math.round(baseAtk * 1.35 * tierScale);
         for (const ally of targets) {
-          const actual = Math.min(ally.maxHp - ally.hp, healVal);
-          ally.hp = Math.min(ally.maxHp, ally.hp + healVal);
-          actor.healingDone += Math.max(0, actual);
+          healUnit(ally, healVal, actor);
         }
         pushEvent({
           round,
@@ -1093,6 +1439,8 @@ export function simulateBattle(
         const aoeDmg = baseAtk * 0.72 * tierScale;
         for (const target of enemies) {
           if (!target.alive) continue;
+          target.grievous = Math.max(target.grievous, 0.45);
+          target.grievousTurns = Math.max(target.grievousTurns, 2);
           applyDamage(actor, target, aoeDmg, {
             ignoreDefRatio: 0.45,
             canDodge: false,
@@ -1104,10 +1452,9 @@ export function simulateBattle(
         break;
       }
       case 'grit': {
-        const target = pickWeightedTarget(enemies, rng);
+        const target = pickTargetFor(actor, enemies);
         const selfHeal = Math.round((actor.maxHp - actor.hp) * 0.22 + actor.maxHp * 0.08);
-        actor.hp = Math.min(actor.maxHp, actor.hp + selfHeal);
-        actor.healingDone += selfHeal;
+        healUnit(actor, selfHeal, actor);
         if (!actor.undyingUsed) actor.undyingReady = true;
         applyDamage(actor, target, baseAtk * 1.32 * tierScale, {
           canDodge: true,
@@ -1118,7 +1465,7 @@ export function simulateBattle(
         break;
       }
       default: {
-        const target = pickWeightedTarget(enemies, rng);
+        const target = pickTargetFor(actor, enemies);
         actor.shield += Math.round(actor.maxHp * 0.1);
         applyDamage(actor, target, baseAtk * 1.35, {
           canDodge: true,
@@ -1157,7 +1504,29 @@ export function simulateBattle(
       }
     }
 
-    // 时光加速（第 13 回合起扣血防止无限拖平）
+    // 第 4 回合战术指令：生生不息
+    if (round === 4 && tactic?.id === 'triage_protocol') {
+      const livingAllies = rtA.filter((u) => u.alive);
+      if (livingAllies.length) {
+        let totalHeal = 0;
+        for (const ally of livingAllies) {
+          ally.atkDebuff = 0;
+          ally.atkDebuffTurns = 0;
+          ally.vulnerable = 0;
+          ally.vulnerableTurns = 0;
+          totalHeal += healUnit(ally, Math.round(ally.maxHp * 0.14));
+        }
+        pushEvent({
+          round,
+          type: 'tactic',
+          targetUids: livingAllies.map((a) => a.snap.uid),
+          value: Math.round(totalHeal / livingAllies.length),
+          text: `🚩 战术【生生不息】触发，我方全员回复生命并净化负面状态！`,
+        });
+      }
+    }
+
+    // 时光加速（第 11 回合起扣血防止无限拖平）
     if (round >= FATIGUE_START_ROUND) {
       const pct = 0.06 + (round - FATIGUE_START_ROUND) * 0.025;
       for (const u of all) {
@@ -1176,7 +1545,10 @@ export function simulateBattle(
     // 本回合行动队列：基于速度 + 微弱随机先手
     const turnOrder = all
       .filter((u) => u.alive)
-      .map((u) => ({ u, roll: u.spd * (0.95 + rng() * 0.1) }))
+      .map((u) => {
+        const spdMult = u.snap.side === 'A' && round === 1 && tactic?.id === 'blitz_charge' ? 1.15 : 1;
+        return { u, roll: u.spd * spdMult * (0.95 + rng() * 0.1) };
+      })
       .sort((a, b) => b.roll - a.roll)
       .map((x) => x.u);
 
@@ -1186,9 +1558,7 @@ export function simulateBattle(
 
       // 幸福续航回血
       if (actor.hp < actor.maxHp && actor.regen > 0) {
-        const heal = Math.min(actor.maxHp - actor.hp, actor.regen);
-        actor.hp += heal;
-        actor.healingDone += heal;
+        healUnit(actor, actor.regen, actor);
       }
 
       actor.energy = Math.min(100, actor.energy + 15);
@@ -1198,12 +1568,32 @@ export function simulateBattle(
       } else {
         const enemies = enemiesOf(actor.snap.side).filter((e) => e.alive);
         if (!enemies.length) break;
-        const target = pickWeightedTarget(enemies, rng);
+        const target = pickTargetFor(actor, enemies);
         actor.energy = Math.min(100, actor.energy + 35);
-        applyDamage(actor, target, effectiveAtk(actor), {
+        const res = applyDamage(actor, target, effectiveAtk(actor), {
           canDodge: true,
           canCrit: true,
         });
+        if (!res.dodged && target.alive) {
+          if (actor.passiveSet.has('strategy') && rng() < 0.4) {
+            target.vulnerable = Math.max(target.vulnerable, 0.15);
+            target.vulnerableTurns = Math.max(target.vulnerableTurns, 1);
+          }
+          if (actor.passiveSet.has('tech') && rng() < 0.35) {
+            target.grievous = Math.max(target.grievous, 0.45);
+            target.grievousTurns = Math.max(target.grievousTurns, 1);
+          }
+        }
+      }
+
+      // 营造副被动（巧工护心）：行动后为最低血前排（或自身）加 6% 最大生命护盾
+      if (actor.alive && actor.passiveSet.has('craft')) {
+        const livingAllies = alliesOf(actor.snap.side).filter((a) => a.alive);
+        const frontLowest = livingAllies
+          .filter((a) => a.snap.front)
+          .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+        const shieldTarget = frontLowest ?? actor;
+        shieldTarget.shield += Math.round(actor.maxHp * 0.06);
       }
 
       // 回合结束衰减临时 Buff/Debuff
@@ -1214,6 +1604,14 @@ export function simulateBattle(
       if (actor.atkDebuffTurns > 0) {
         actor.atkDebuffTurns--;
         if (actor.atkDebuffTurns === 0) actor.atkDebuff = 0;
+      }
+      if (actor.vulnerableTurns > 0) {
+        actor.vulnerableTurns--;
+        if (actor.vulnerableTurns === 0) actor.vulnerable = 0;
+      }
+      if (actor.grievousTurns > 0) {
+        actor.grievousTurns--;
+        if (actor.grievousTurns === 0) actor.grievous = 0;
       }
     }
   }
@@ -1270,6 +1668,8 @@ export function simulateBattle(
     seed,
     winner,
     rounds: finalRound,
+    weekRule,
+    ...(tactic ? { tacticId: tactic.id } : {}),
     unitsA: rtA.map((r) => r.snap),
     unitsB: rtB.map((r) => r.snap),
     synergiesA: modA.synergies,

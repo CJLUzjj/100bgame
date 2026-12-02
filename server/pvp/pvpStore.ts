@@ -275,6 +275,8 @@ export class PvpStore {
       attackerDelta: number;
       rounds: number;
       isFriendMatch: boolean;
+      tacticId?: string;
+      weekRuleId?: string;
     },
   ): Promise<{ log: PvpBattleLogDTO; profile: PvpProfileDTO }> {
     const atkProfile = await this.ensureProfile(attacker);
@@ -350,6 +352,8 @@ export class PvpStore {
       defenderRatingAfter: defRatingAfter,
       rounds: Math.max(1, Math.min(30, Math.round(input.rounds))),
       isFriendMatch: input.isFriendMatch,
+      ...(input.tacticId ? { tacticId: input.tacticId } : {}),
+      ...(input.weekRuleId ? { weekRuleId: input.weekRuleId } : {}),
     };
 
     await this.db.arenaBattles.insertOne(battleDoc);
