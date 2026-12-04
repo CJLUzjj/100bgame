@@ -159,6 +159,7 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
   let pickerTier = -1; // -1 = all
   let pickerSort: PickerSort = 'power';
   let pickerSearch = '';
+  let isPickerComposing = false;
   let pickerPage = 0;
 
   // Online async arena state
@@ -196,7 +197,7 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
       noticeMsg = '';
       noticeErr = false;
       noticeTimer = 0;
-      if (isVisible()) render();
+      if (isVisible()) container.querySelector('.social-notice')?.remove();
     }, 2800);
     if (isVisible()) render();
   }
@@ -1311,6 +1312,76 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
     return out;
   }
 
+  type PickerCardItem = ReturnType<typeof getFilteredPickerCards>[number];
+
+  function renderPickerBodyHtml(pageCards: PickerCardItem[], totalPages: number): string {
+    return `${
+      pageCards.length
+        ? `<div class="pvp-picker-grid">
+            ${pageCards
+              .map((item, idx) => {
+                const r = formatRarityKey(item.person.tier);
+                const inTeam = item.inLineupSlot >= 0;
+                const disabled = item.samePersonInLineup;
+                return `<button type="button" class="pvp-pick-card ${r}${inTeam ? ' in-team' : ''}" data-act="pick-card" data-key="${esc(item.key)}" ${disabled ? 'disabled' : ''}>
+                  <div class="pvp-pick-art">
+                    <canvas width="84" height="44" data-pick-canvas="${idx}"></canvas>
+                    <i class="pvp-form-grade ${r}">${r}</i>
+                    <em class="pvp-form-cost">${item.unit.stats.cost}费</em>
+                    ${inTeam ? `<span class="pvp-pick-in">${slotShortLabel(item.inLineupSlot)}</span>` : ''}
+                  </div>
+                  <div class="pvp-pick-meta">
+                    <b>${esc(nameOf(item.person))}</b>
+                    <span>${esc(item.unit.primarySkill.badge)} · 战${item.unit.stats.power}</span>
+                    <span class="pvp-pick-tags">${ERA_BUCKET_LABELS[item.unit.eraBucket]} · ${esc(item.person.region)}</span>
+                  </div>
+                </button>`;
+              })
+              .join('')}
+          </div>`
+        : `<p class="social-empty-inline">没有符合条件的已收录档案</p>`
+    }
+    ${
+      totalPages > 1
+        ? `<div class="pvp-pager">
+            <button type="button" class="social-mini-btn is-ghost" data-act="picker-page" data-page="${pickerPage - 1}" ${pickerPage <= 0 ? 'disabled' : ''}>上一页</button>
+            <span class="social-hint">${pickerPage + 1} / ${totalPages}</span>
+            <button type="button" class="social-mini-btn is-ghost" data-act="picker-page" data-page="${pickerPage + 1}" ${pickerPage >= totalPages - 1 ? 'disabled' : ''}>下一页</button>
+          </div>`
+        : ''
+    }`;
+  }
+
+  function paintPickerPortraits(pageCards: PickerCardItem[]): void {
+    pageCards.forEach((item, idx) => {
+      const c = container.querySelector<HTMLCanvasElement>(`[data-pick-canvas="${idx}"]`);
+      if (c) {
+        try {
+          portrait(c, item.person);
+        } catch {}
+      }
+    });
+  }
+
+  function updatePickerResults(): void {
+    const bodyEl = container.querySelector<HTMLElement>('#pvpPickerBody');
+    if (!bodyEl) {
+      render();
+      return;
+    }
+    const allCards = getFilteredPickerCards();
+    const pageSize = 12;
+    const totalPages = Math.max(1, Math.ceil(allCards.length / pageSize));
+    if (pickerPage >= totalPages) pickerPage = totalPages - 1;
+    if (pickerPage < 0) pickerPage = 0;
+    const pageCards = allCards.slice(pickerPage * pageSize, (pickerPage + 1) * pageSize);
+
+    const countEl = container.querySelector<HTMLElement>('#pvpPickerCount');
+    if (countEl) countEl.textContent = `共 ${allCards.length} 张`;
+    bodyEl.innerHTML = renderPickerBodyHtml(pageCards, totalPages);
+    paintPickerPortraits(pageCards);
+  }
+
   function renderLineupTab(): string {
     const lineup = getActiveLineup();
     const units = lineup.map((c) => buildBattleUnit(c, 'A'));
@@ -1483,7 +1554,7 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
       <section class="social-card">
         <div class="social-sec-head">
           <h3>选择上阵档案</h3>
-          <span class="social-hint">共 ${allCards.length} 张</span>
+          <span class="social-hint" id="pvpPickerCount">共 ${allCards.length} 张</span>
         </div>
         <div class="pvp-picker-tools">
           <input type="search" class="social-search-input pvp-picker-search" id="pvpPickerSearch" value="${esc(pickerSearch)}" placeholder="按姓名或职业筛选..." />
@@ -1508,41 +1579,7 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
             )
             .join('')}
         </div>
-        ${
-          pageCards.length
-            ? `<div class="pvp-picker-grid">
-                ${pageCards
-                  .map((item, idx) => {
-                    const r = formatRarityKey(item.person.tier);
-                    const inTeam = item.inLineupSlot >= 0;
-                    const disabled = item.samePersonInLineup;
-                    return `<button type="button" class="pvp-pick-card ${r}${inTeam ? ' in-team' : ''}" data-act="pick-card" data-key="${esc(item.key)}" ${disabled ? 'disabled' : ''}>
-                      <div class="pvp-pick-art">
-                        <canvas width="84" height="44" data-pick-canvas="${idx}"></canvas>
-                        <i class="pvp-form-grade ${r}">${r}</i>
-                        <em class="pvp-form-cost">${item.unit.stats.cost}费</em>
-                        ${inTeam ? `<span class="pvp-pick-in">${slotShortLabel(item.inLineupSlot)}</span>` : ''}
-                      </div>
-                      <div class="pvp-pick-meta">
-                        <b>${esc(nameOf(item.person))}</b>
-                        <span>${esc(item.unit.primarySkill.badge)} · 战${item.unit.stats.power}</span>
-                        <span class="pvp-pick-tags">${ERA_BUCKET_LABELS[item.unit.eraBucket]} · ${esc(item.person.region)}</span>
-                      </div>
-                    </button>`;
-                  })
-                  .join('')}
-              </div>`
-            : `<p class="social-empty-inline">没有符合条件的已收录档案</p>`
-        }
-        ${
-          totalPages > 1
-            ? `<div class="pvp-pager">
-                <button type="button" class="social-mini-btn is-ghost" data-act="picker-page" data-page="${pickerPage - 1}" ${pickerPage <= 0 ? 'disabled' : ''}>上一页</button>
-                <span class="social-hint">${pickerPage + 1} / ${totalPages}</span>
-                <button type="button" class="social-mini-btn is-ghost" data-act="picker-page" data-page="${pickerPage + 1}" ${pickerPage >= totalPages - 1 ? 'disabled' : ''}>下一页</button>
-              </div>`
-            : ''
-        }
+        <div id="pvpPickerBody">${renderPickerBodyHtml(pageCards, totalPages)}</div>
       </section>`;
   }
 
@@ -1780,14 +1817,7 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
       }
       const allCards = getFilteredPickerCards();
       const pageCards = allCards.slice(pickerPage * 12, (pickerPage + 1) * 12);
-      pageCards.forEach((item, idx) => {
-        const c = container.querySelector<HTMLCanvasElement>(`[data-pick-canvas="${idx}"]`);
-        if (c) {
-          try {
-            portrait(c, item.person);
-          } catch {}
-        }
-      });
+      paintPickerPortraits(pageCards);
     }
   }
 
@@ -2016,7 +2046,10 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
       sfx('tick');
       pickerTier = Number(btn.dataset.tier ?? -1);
       pickerPage = 0;
-      render();
+      container.querySelectorAll<HTMLButtonElement>('[data-act="picker-tier"]').forEach((el) => {
+        el.classList.toggle('active', Number(el.dataset.tier ?? -1) === pickerTier);
+      });
+      updatePickerResults();
       return;
     }
 
@@ -2025,7 +2058,7 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
       if (page >= 0) {
         sfx('tick');
         pickerPage = page;
-        render();
+        updatePickerResults();
       }
       return;
     }
@@ -2219,17 +2252,30 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
     }
   });
 
+  container.addEventListener('compositionstart', (ev) => {
+    const target = ev.target as HTMLElement | null;
+    if (target?.id === 'pvpPickerSearch') {
+      isPickerComposing = true;
+    }
+  });
+
+  container.addEventListener('compositionend', (ev) => {
+    const target = ev.target as HTMLInputElement | null;
+    if (target?.id === 'pvpPickerSearch') {
+      isPickerComposing = false;
+      pickerSearch = target.value;
+      pickerPage = 0;
+      updatePickerResults();
+    }
+  });
+
   container.addEventListener('input', (ev) => {
     const target = ev.target as HTMLInputElement | null;
     if (target?.id === 'pvpPickerSearch') {
+      if (isPickerComposing || (ev as InputEvent).isComposing) return;
       pickerSearch = target.value;
       pickerPage = 0;
-      render();
-      const nextInput = container.querySelector<HTMLInputElement>('#pvpPickerSearch');
-      if (nextInput) {
-        nextInput.focus();
-        nextInput.setSelectionRange(pickerSearch.length, pickerSearch.length);
-      }
+      updatePickerResults();
     }
   });
 
@@ -2238,7 +2284,7 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
     if (target?.id === 'pvpPickerSort') {
       pickerSort = target.value as PickerSort;
       pickerPage = 0;
-      render();
+      updatePickerResults();
     }
   });
 
