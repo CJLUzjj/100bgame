@@ -212,7 +212,17 @@ export function bootAuth(loader: GameLoaderController): void {
   let expectedRev = 0;
   let resyncInFlight = false;
   let resyncQueued = false;
+  let revQueue: Promise<unknown> = Promise.resolve();
   let authAttemptSeq = 0;
+
+  function enqueueRevOp<T>(fn: () => Promise<T>): Promise<T> {
+    const next = revQueue.then(fn, fn);
+    revQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
 
   let pendingEntry: PendingEntry | null = null;
   let loadError = '';
@@ -309,31 +319,31 @@ export function bootAuth(loader: GameLoaderController): void {
       hasUnsyncedChanges = true;
       return;
     }
-    // 若当前正在全量对齐或存在历史未同步脏变更，直接合并进全量同步，避免发出注定冲突的增量
-    if (resyncInFlight || hasUnsyncedChanges) {
-      hasUnsyncedChanges = true;
-      triggerFullResync();
-      return;
-    }
-    const baseRev = expectedRev;
-    expectedRev = baseRev + 1;
     inFlightMutations++;
-    void client
-      .sendMutation(mutation, baseRev)
-      .then((serverRev) => {
-        inFlightMutations = Math.max(0, inFlightMutations - 1);
-        if (!resyncInFlight && !hasUnsyncedChanges && serverRev > expectedRev) {
-          expectedRev = serverRev;
+    void enqueueRevOp(async () => {
+      try {
+        const resRev = await client.sendMutation(mutation, expectedRev);
+        expectedRev = Math.max(expectedRev, resRev);
+      } catch (err) {
+        if (err instanceof GameClientError && err.code === 'VERSION_CONFLICT') {
+          try {
+            const p = await client.pullAuthoritySave();
+            expectedRev = p.rev;
+            const retryRev = await client.sendMutation(mutation, expectedRev);
+            expectedRev = Math.max(expectedRev, retryRev);
+            return;
+          } catch {
+            /* ignore */
+          }
         }
-      })
-      .catch(() => {
-        inFlightMutations = Math.max(0, inFlightMutations - 1);
         hasUnsyncedChanges = true;
-        // 版本号冲突（VERSION_CONFLICT）或单条增量异常：不等断线，立即自动全量同步对齐
         if (client.state === 'open' && client.player) {
           triggerFullResync();
         }
-      });
+      } finally {
+        inFlightMutations = Math.max(0, inFlightMutations - 1);
+      }
+    });
   }
 
   function scheduleOnlineSync(snapshot: Record<string, unknown>): void {
@@ -352,21 +362,26 @@ export function bootAuth(loader: GameLoaderController): void {
       syncHandlerBound = true;
       readyBridge.setOnlineSyncHandler(scheduleOnlineSync);
       readyBridge.setOnlineMutationHandler(dispatchOnlineMutation);
-      const runAuthorityCall = async <T extends { rev: number }>(
+      const runAuthorityCall = <T extends { rev: number }>(
         fn: (baseRev: number) => Promise<T>,
-      ): Promise<T> => {
-        const baseRev = expectedRev;
-        try {
-          const res = await fn(baseRev);
-          expectedRev = Math.max(expectedRev, res.rev);
-          return res;
-        } catch (err) {
-          if (err instanceof GameClientError && err.code === 'VERSION_CONFLICT') {
-            triggerFullResync();
+      ): Promise<T> =>
+        enqueueRevOp(async () => {
+          try {
+            const res = await fn(expectedRev);
+            expectedRev = Math.max(expectedRev, res.rev);
+            return res;
+          } catch (err) {
+            if (err instanceof GameClientError && err.code === 'VERSION_CONFLICT') {
+              // 自动拉取服务端最新版本号并重试一次，消除异步事件或并发导致的版本错位
+              const serverPlayer = await client.pullAuthoritySave();
+              expectedRev = serverPlayer.rev;
+              const retried = await fn(expectedRev);
+              expectedRev = Math.max(expectedRev, retried.rev);
+              return retried;
+            }
+            throw err;
           }
-          throw err;
-        }
-      };
+        });
       readyBridge.attachAuthorityTransport({
         isOnline: () => readyBridge.getPlayMode() === 'online' && client.state === 'open' && !!client.player,
         pullSave: async (initSettings) => {
@@ -417,17 +432,19 @@ export function bootAuth(loader: GameLoaderController): void {
       readyBridge.attachGiftTransport({
         isOnline: () => readyBridge.getPlayMode() === 'online' && client.state === 'open' && !!client.player,
         openLoginGate: () => showGate('login'),
-        sendGift: async (key) => {
-          const res = await client.sendGift(key);
-          expectedRev = Math.max(expectedRev, res.rev);
-          return res;
-        },
+        sendGift: (key) =>
+          enqueueRevOp(async () => {
+            const res = await client.sendGift(key);
+            expectedRev = Math.max(expectedRev, res.rev);
+            return res;
+          }),
         lookupGift: (code) => client.lookupGift(code),
-        claimGift: async (code) => {
-          const res = await client.claimGift(code);
-          expectedRev = Math.max(expectedRev, res.rev);
-          return res;
-        },
+        claimGift: (code) =>
+          enqueueRevOp(async () => {
+            const res = await client.claimGift(code);
+            expectedRev = Math.max(expectedRev, res.rev);
+            return res;
+          }),
         listGifts: () => client.listGifts(),
         onGiftEvent: (fn) =>
           client.on('gift.event', (ev) => {

@@ -1202,7 +1202,8 @@ export async function bootApp(
   function gripProgress(clientX: number): number {
     if (!grip) return progress;
     const distance = grip.start * grip.travel + clientX - grip.x;
-    return distance >= grip.travel - 3 ? 1 : clamp(distance / grip.travel, 0, 1);
+    const raw = distance >= grip.travel - 3 ? 1 : clamp(distance / grip.travel, 0, 1);
+    return Math.max(progress, raw);
   }
 
   function moveGrip(event: PointerEvent): void {
@@ -1214,7 +1215,8 @@ export async function bootApp(
       if (Math.abs(dx) < dragThreshold || Math.abs(dx) < Math.abs(dy) * 0.58) return;
       if (dx < 0 && grip.start === 0) return;
       grip.active = true;
-      createPending();
+      if (isAuthorityOnline()) startOnlineOpenRpc();
+      else createPending();
       tearStart();
     }
     const value = gripProgress(event.clientX);
@@ -1263,6 +1265,10 @@ export async function bootApp(
     } else if (tap) {
       clickBlocked = false;
       autoTear(event);
+    } else if (progress > 0) {
+      cancelTearFrame();
+      if (isAuthorityOnline()) startOnlineOpenRpc();
+      animateTear();
     } else {
       springBack();
     }
@@ -1297,7 +1303,7 @@ export async function bootApp(
     if (needsPastName()) return;
     dismissGuide();
     cancelTearFrame();
-    createPending();
+    if (!isAuthorityOnline()) createPending();
     startOnlineOpenRpc();
     animateTear();
   }
@@ -1359,7 +1365,7 @@ export async function bootApp(
     dismissGuide();
     cancelTearFrame();
     openAllPending = true;
-    createPending();
+    if (!isAuthorityOnline()) createPending();
     startOnlineOpenRpc();
     animateTear();
   });
