@@ -1905,3 +1905,16 @@ export function portrait(canvas: HTMLCanvasElement, p: PersonSnapshot): void {
   pxSeen?.observe(canvas);
   if (!pxTimer) pxTimer = setInterval(pxTick, 110);
 }
+
+/** Unregister a portrait canvas from live animation and release its backing store. */
+export function releasePortrait(canvas: HTMLCanvasElement): void {
+  pxLive.delete(canvas);
+  pxSeen?.unobserve(canvas);
+  delete (canvas as PxCanvas)._pxImage;
+  if (canvas.width) canvas.width = 0;
+  if (canvas.height) canvas.height = 0;
+  if (!pxLive.size && pxTimer) {
+    clearInterval(pxTimer);
+    pxTimer = 0;
+  }
+}

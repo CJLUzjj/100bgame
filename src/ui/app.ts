@@ -83,7 +83,7 @@ import {
   trophyOnPack,
   trophyStates,
 } from '../core/trophies';
-import { applyWish, availableWish } from '../core/wishes';
+import { applyWish, availableWish, RECENT_WISH_LIMIT } from '../core/wishes';
 import { byId, mixHex, mobileRender, motion, paperTexture, TAU } from '../render/art';
 import {
   audio,
@@ -160,7 +160,7 @@ import type {
   PackHighlightDTO,
 } from '../../server/protocol.ts';
 import { GameClientError } from '../net/gameClient';
-import { portrait } from '../render/portrait';
+import { portrait, releasePortrait } from '../render/portrait';
 import type { BootProgressEvent, GameRuntimeBridge, GiftTransport } from './gameBridge';
 import { icon, mountStaticIcons } from './icons';
 import { createPvpController } from './pvp';
@@ -1361,8 +1361,15 @@ export async function bootApp(
     let pastLifeDelta: { key: string; name: string } | undefined;
     let nameOverrideDelta: { key: string; name: string } | undefined;
 
+    const wishHistorySet = new Set(save.wishHistory);
     const collect = (who: PersonSnapshot, queue: string[], defaultWishId?: number) => {
+      const evicted = save.wishHistory.length >= RECENT_WISH_LIMIT ? save.wishHistory[0] : undefined;
       collectCard(who, queue, defaultWishId);
+      const nextWish = who.wishId || 0;
+      wishHistorySet.add(nextWish);
+      if (evicted !== undefined && evicted !== nextWish && !save.wishHistory.includes(evicted)) {
+        wishHistorySet.delete(evicted);
+      }
       const key = personKey(who);
       if (!addedKeySet.has(key)) {
         addedKeySet.add(key);
@@ -1398,7 +1405,7 @@ export async function bootApp(
     } else {
       for (let n = 1; n < total; n++) {
         const next = drawFromPack(packKey, save.drama, pityProgress.lv);
-        const who = availableWish(next.person, new Set(save.wishHistory));
+        const who = availableWish(next.person, wishHistorySet);
         collect(who, next.queue, next.person.wishId);
         revealQueue.push(who);
         firstPackPeople.push(who);
@@ -1411,7 +1418,7 @@ export async function bootApp(
       const packPeople: PersonSnapshot[] = [];
       for (let n = 0; n < total; n++) {
         const next = drawFromPack(packKey, save.drama, pityProgress.lv);
-        const who = availableWish(next.person, new Set(save.wishHistory));
+        const who = availableWish(next.person, wishHistorySet);
         collect(who, next.queue, next.person.wishId);
         revealQueue.push(who);
         packPeople.push(who);
@@ -1701,7 +1708,8 @@ export async function bootApp(
     });
   }
 
-  const MAX_STACK_SHEETS = 12;
+  const MAX_DISPLAY_CARDS = 10;
+  const MAX_STACK_SHEETS = MAX_DISPLAY_CARDS - 1;
 
   function renderCardStack(total: number, faceDown = false): void {
     const hasStack = total > 1;
@@ -1721,13 +1729,18 @@ export async function bootApp(
     cardStage.style.setProperty('--stack-step-x', `${stepX}px`);
     cardStage.style.setProperty('--stack-step-y', `${stepY}px`);
     cardStage.style.setProperty('--stack-overhang', `${visible * stepY}px`);
-    const sheets = Array.from({ length: visible }, (_, i) => {
+    if (cardStack.childElementCount === visible) return;
+    while (cardStack.childElementCount > visible) {
+      cardStack.firstElementChild?.remove();
+    }
+    while (cardStack.childElementCount < visible) {
       const sheet = document.createElement('div');
       sheet.className = 'stack-sheet';
-      sheet.style.setProperty('--stack-depth', String(visible - i));
-      return sheet;
-    });
-    cardStack.replaceChildren(...sheets);
+      cardStack.appendChild(sheet);
+    }
+    for (let i = 0; i < visible; i++) {
+      (cardStack.children[i] as HTMLElement).style.setProperty('--stack-depth', String(visible - i));
+    }
   }
 
   function updateBatchGridColumns(): void {
@@ -1761,10 +1774,40 @@ export async function bootApp(
     batchStage.hidden = true;
   }
 
+  let batchPortraitObserver: IntersectionObserver | null = null;
+
+  function ensureBatchPortrait(tile: HTMLElement): void {
+    if (!batchState) return;
+    const person = batchState.cards[Number(tile.dataset.batchIndex)];
+    const canvas = tile.querySelector('canvas');
+    if (!person || !canvas || canvas.dataset.drawn === '1') return;
+    canvas.dataset.drawn = '1';
+    portrait(canvas, person);
+  }
+
+  function releaseBatchPortrait(tile: HTMLElement): void {
+    const canvas = tile.querySelector('canvas');
+    if (!canvas || canvas.dataset.drawn !== '1') return;
+    delete canvas.dataset.drawn;
+    releasePortrait(canvas);
+  }
+
+  function observeBatchTile(tile: HTMLElement): void {
+    if (batchPortraitObserver) batchPortraitObserver.observe(tile);
+    else ensureBatchPortrait(tile);
+  }
+
   function clearBatchReveal(): void {
     if (batchState?.timer) clearTimeout(batchState.timer);
     if (batchState?.skipRaf) cancelAnimationFrame(batchState.skipRaf);
     batchState = null;
+    if (batchPortraitObserver) {
+      batchPortraitObserver.disconnect();
+      batchPortraitObserver = null;
+    }
+    for (const canvas of batchGrid.querySelectorAll('canvas')) {
+      releasePortrait(canvas);
+    }
     batchGrid.replaceChildren();
     batchStatus.textContent = '';
     batchSummary.replaceChildren();
@@ -1811,7 +1854,7 @@ export async function bootApp(
     tile.dataset.batchIndex = String(index);
     tile.dataset.personKey = key;
     tile.innerHTML = `<button type="button" class="binder-open" data-batch-open="${index}">
-      <span class="thumb"><canvas width="336" height="176" aria-hidden="true"></canvas></span>
+      <span class="thumb"><canvas width="0" height="0" aria-hidden="true"></canvas></span>
       <span class="binder-meta"><strong>${safe(nameOf(p))}</strong><small>${safe(p.place)} · ${Math.floor(p.age / 12) || p.age}${p.age >= 12 ? '岁' : '个月'}</small></span>
     </button>
     <div class="portrait-meta binder-portrait-meta">${serial(p)}<span class="rarity card-grade ${grade}">${grade}<strong>${p.score}</strong></span></div>
@@ -1828,7 +1871,8 @@ export async function bootApp(
   ): HTMLElement {
     const tile = buildBatchCard(p, index, animate, ceremonyLanded);
     batchGrid.appendChild(tile);
-    portrait(tile.querySelector('canvas')!, p);
+    ensureBatchPortrait(tile);
+    observeBatchTile(tile);
     return tile;
   }
 
@@ -1900,17 +1944,30 @@ export async function bootApp(
     };
     enterBatchMode();
     mainViewport.scrollTop = 0;
+    batchPortraitObserver =
+      typeof IntersectionObserver === 'function'
+        ? new IntersectionObserver(
+            (entries) => {
+              for (const entry of entries) {
+                const tile = entry.target as HTMLElement;
+                if (entry.isIntersecting) ensureBatchPortrait(tile);
+                else releaseBatchPortrait(tile);
+              }
+            },
+            { root: mainViewport, rootMargin: '240px 0px' },
+          )
+        : null;
     if (batchState.nextIndex > 0) {
       const frag = document.createDocumentFragment();
-      const canvases: [HTMLCanvasElement, PersonSnapshot][] = [];
+      const tiles: HTMLElement[] = [];
       for (let i = 0; i < batchState.nextIndex; i++) {
         const p = batchState.cards[i]!;
         const tile = buildBatchCard(p, i, false);
         frag.appendChild(tile);
-        canvases.push([tile.querySelector('canvas')!, p]);
+        tiles.push(tile);
       }
       batchGrid.appendChild(frag);
-      for (const [c, p] of canvases) portrait(c, p);
+      for (const tile of tiles) observeBatchTile(tile);
     }
     batchSkipButton.hidden = batchState.nextIndex >= batchState.cards.length;
     batchDoneButton.hidden = true;
@@ -1962,21 +2019,21 @@ export async function bootApp(
         mainViewport.scrollHeight - mainViewport.scrollTop - mainViewport.clientHeight < 260;
       const chunkStart = performance.now();
       const frag = document.createDocumentFragment();
-      const canvases: [HTMLCanvasElement, PersonSnapshot][] = [];
+      const tiles: HTMLElement[] = [];
       let tile: HTMLElement | null = null;
       while (batchState.nextIndex < batchState.cards.length) {
         const p = batchState.cards[batchState.nextIndex]!;
         if (p.tier >= 3) break;
         tile = buildBatchCard(p, batchState.nextIndex, false);
         frag.appendChild(tile);
-        canvases.push([tile.querySelector('canvas')!, p]);
+        tiles.push(tile);
         if (p.tier > maxTier) maxTier = p.tier;
         batchState.nextIndex++;
-        if (canvases.length >= 16 || performance.now() - chunkStart >= 8) break;
+        if (tiles.length >= 32 || performance.now() - chunkStart >= 8) break;
       }
       if (frag.childNodes.length) {
         batchGrid.appendChild(frag);
-        for (const [c, p] of canvases) portrait(c, p);
+        for (const t of tiles) observeBatchTile(t);
         lastChunkTile = tile;
         updateBatchHeader();
         if (wasNearBottom && lastChunkTile) {
@@ -3749,8 +3806,16 @@ export async function bootApp(
   });
 
   function addCharge(tiers: number[]): void {
+    const beforeLv = levelShown.lv;
     for (const tier of tiers) {
       gainExp(tier);
+    }
+    if (save.level.lv > beforeLv) levelFrom ??= beforeLv;
+    const visualTiers =
+      tiers.length > MAX_DISPLAY_CARDS
+        ? tiers.slice().sort((a, b) => b - a).slice(0, MAX_DISPLAY_CARDS)
+        : tiers;
+    for (const tier of visualTiers) {
       chargeQueue.push(chargeItem(tier, 'pack'));
     }
   }
