@@ -1,12 +1,12 @@
-import type { HistoricalRow } from '../types';
+import type { HistoricalRow } from '../types.js';
 import {
   HISTORICAL_FAME_ORDER_ALL,
   HISTORICAL_OCCUPATION_CODES_ALL,
   HISTORICAL_OCCUPATION_NAMES,
   HISTORICAL_ROWS_ALL,
   RETIRED_HISTORICAL_IDS,
-} from '../data/historicalData';
-import { CHIANG_ID, HISTORICAL_BONUS, TOTAL } from './rng';
+} from '../data/historicalData.js';
+import { CHIANG_ID, HISTORICAL_BONUS, TOTAL } from './rng.js';
 
 export const HISTORICAL_OCCUPATIONS = new Map<number, string>(
   HISTORICAL_ROWS_ALL.map((row, i) => [

@@ -1,4 +1,4 @@
-import type { AbilitySeedDef, HistoricalProfileTuple } from '../types';
+import type { AbilitySeedDef, HistoricalProfileTuple } from '../types.js';
 
 export const TRAITS: [string, string, string][] = [
   ['耐力','保持长时间活动，在疲劳下继续稳定工作的天赋。','跋涉、耕作、长跑'],

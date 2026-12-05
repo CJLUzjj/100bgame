@@ -68,10 +68,23 @@ export interface GiftDayDTO {
   count: number;
 }
 
-export interface TrophyPackDeltaDTO {
-  day?: string;
-  addedKinds?: string[];
-  n?: Record<string, number>;
+export interface TrophySnapshotDTO {
+  seen: Record<string, number>;
+  n: Record<string, number>;
+  kinds: string[];
+  day: string;
+}
+
+export interface TrophyUnlockItemDTO {
+  trackId: string;
+  prevSeen: number;
+  reached: number;
+}
+
+export interface OpenedCardDTO {
+  key: string;
+  wishId: number;
+  queue: string[];
 }
 
 /* ===================== 社交与全服播报数据结构 ===================== */
@@ -301,85 +314,54 @@ export interface ClientPayloadMap {
   'auth.resume': {
     token: string;
   };
-  /** 退出当前会话登录态，将最新存档持久化到数据库后解绑 Player */
-  'auth.logout': {
-    saveData?: Record<string, unknown>;
-  };
-  /** 全量存档同步（新账号初始化 / 断线重连补齐 / 兜底） */
+  /** 退出当前会话登录态，将服务端权威存档持久化到数据库后解绑 Player */
+  'auth.logout': Record<string, never>;
+  /** 拉取服务端最新权威存档（新账号自动初始化 / 断线重连或版本冲突对齐） */
   'player.sync': {
-    saveData: Record<string, unknown>;
-  };
-
-  /* ---------- 各业务触发点的独立增量 RPC ---------- */
-
-  /** 生成待开卡包 / 从暂存恢复待开卡包 */
-  'pack.prepare': {
-    pending: PendingPackDTO;
-    unparkedKey?: string;
-  };
-  /** 开启卡包 / 抽卡（单包或基础包全部开启）：仅上报本包新增卡片与增量状态 */
-  'pack.open': {
-    packKey: string;
-    remainingPackCount: number;
-    currentPack: string;
-    addedKeys: string[];
-    cardWishesDelta: Record<string, number | null>;
-    wishHistory: number[];
-    draws: number;
-    drama: DramaDTO;
-    pity: PityDTO;
-    pitySR: PityDTO;
-    urPity: number;
-    level: LevelDTO;
-    chests: number;
-    pastLife?: { key: string; name: string };
-    nameOverride?: { key: string; name: string };
-    trophyDelta?: TrophyPackDeltaDTO;
-    /** 本次开出的 UR 高光卡（仅用于服务端触发全服欧皇实时播报） */
-    highlights?: PackHighlightDTO[];
-  };
-  /** 切换当前卡包（可选同时暂存旧的待开包） */
-  'pack.select': {
-    currentPack: string;
-    parked?: {
-      key: string;
-      pending: PendingPackDTO;
+    initSettings?: {
+      guideSeen?: boolean;
+      sound?: boolean;
     };
   };
-  /** 开启升级宝箱获得卡包 */
+
+  /* ---------- 服务端权威业务命令 RPC ---------- */
+
+  /** 请求服务端生成/恢复待开卡包 */
+  'pack.prepare': {
+    packKey: string;
+    name?: string;
+  };
+  /** 请求服务端权威开包（单包或基础包全部开启） */
+  'pack.open': {
+    packKey: string;
+    count?: number;
+    name?: string;
+  };
+  /** 切换当前卡包（由服务端自动暂存未拆的旧待开包） */
+  'pack.select': {
+    currentPack: string;
+  };
+  /** 请求服务端开启升级宝箱获得卡包 */
   'chest.open': {
-    chests: number;
-    updatedPacks: Record<string, number>;
+    count?: number;
   };
   /** 收藏 / 取消收藏单张卡片 */
   'card.favorite': {
     key: string;
     favorite: boolean;
   };
-  /** 市场货架定时刷新 */
-  'market.restock': {
-    market: MarketDTO;
-  };
-  /** 市场领取卡包（免费黄金包 / 冷却基础包 / 货架常规包） */
+  /** 请求服务端按服务器时间检查并刷新市场货架 */
+  'market.restock': Record<string, never>;
+  /** 请求服务端领取市场卡包（免费黄金包 / 冷却基础包 / 货架常规包） */
   'market.claim': {
     kind: 'gold' | 'base' | 'offer';
-    packKey: string;
-    packCount: number;
-    goldClaimLevel?: number;
-    baseAt?: number;
     offerIndex?: number;
-    freeUsedKind?: string;
   };
-  /** 奖杯达成解锁（含奖杯升级经验与宝箱） */
-  'trophy.unlock': {
-    seenDelta: Record<string, number>;
-    level: LevelDTO;
-    chests: number;
-  };
-  /** 奖杯单项计数递增（如分享次数、市场领包次数） */
+  /** 请求服务端检查并解锁已达成的奖杯 */
+  'trophy.unlock': Record<string, never>;
+  /** 奖杯单项计数递增（仅限服务端允许的客户端触发事件，如分享） */
   'trophy.bump': {
-    field: string;
-    value: number;
+    field: 'shares';
   };
   /** 标记首次开包引导已读 */
   'settings.guide': {
@@ -400,11 +382,9 @@ export interface ClientPayloadMap {
   'gift.lookup': {
     code: string;
   };
-  /** 按赠送码原子领取卡片（无每日上限） */
+  /** 按赠送码原子领取卡片（由服务端结算等级经验与宝箱） */
   'gift.claim': {
     code: string;
-    level?: LevelDTO;
-    chests?: number;
   };
   /** 拉取我送出的暂存礼物与近期记录 */
   'gift.list': Record<string, never>;
@@ -445,10 +425,10 @@ export interface ClientPayloadMap {
   };
   /** 拉取我的竞技场档案、排行榜 Top 20 与近期攻防战报 */
   'pvp.state': Record<string, never>;
-  /** 发布或更新异步防守阵容到竞技场池 */
+  /** 发布或更新异步防守阵容到竞技场池（totalCost 由服务端权威重算） */
   'pvp.defense.save': {
     defenseLineup: PvpSlotCardDTO[];
-    totalCost: number;
+    totalCost?: number;
   };
   /** 匹配同分段异步真人对手（最多返回 3 名） */
   'pvp.match': {
@@ -480,15 +460,7 @@ export interface ClientPayloadMap {
 export type ClientMessageType = keyof ClientPayloadMap;
 
 export type IncrementalRpcType =
-  | 'pack.prepare'
-  | 'pack.open'
-  | 'pack.select'
-  | 'chest.open'
   | 'card.favorite'
-  | 'market.restock'
-  | 'market.claim'
-  | 'trophy.unlock'
-  | 'trophy.bump'
   | 'settings.guide'
   | 'settings.sound'
   | 'pvp.save';
@@ -560,11 +532,103 @@ export interface ServerPayloadMap {
   'auth.loggedOut': {
     sessionId: string;
   };
-  /** 存档状态（全量或增量）已同步到服务器会话内存 */
+  /** 存档偏好增量状态已同步到服务器会话内存 */
   'player.synced': {
     updatedAt: number;
     rev: number;
-    action?: IncrementalRpcType | 'player.sync';
+    action?: IncrementalRpcType;
+  };
+  /** 服务端权威全量存档快照（新号初始化或断线对齐） */
+  'player.sync.ok': {
+    player: PlayerDTO;
+    updatedAt: number;
+  };
+  /** 服务端生成/恢复待开卡包成功 */
+  'pack.prepare.ok': {
+    currentPack: string;
+    pending: PendingPackDTO;
+    parked: Record<string, PendingPackDTO>;
+    rev: number;
+    updatedAt: number;
+  };
+  /** 服务端权威开包结果 */
+  'pack.open.ok': {
+    packKey: string;
+    openedCards: OpenedCardDTO[];
+    remainingPackCount: number;
+    currentPack: string;
+    draws: number;
+    wishHistory: number[];
+    cardWishesDelta: Record<string, number | null>;
+    drama: DramaDTO;
+    pity: PityDTO;
+    pitySR: PityDTO;
+    urPity: number;
+    level: LevelDTO;
+    chests: number;
+    pastLivesDelta?: Record<string, string>;
+    nameOverridesDelta?: Record<string, string>;
+    trophy: TrophySnapshotDTO;
+    unlockedTrophies: TrophyUnlockItemDTO[];
+    rev: number;
+    updatedAt: number;
+  };
+  /** 切换当前卡包成功 */
+  'pack.select.ok': {
+    currentPack: string;
+    pending: PendingPackDTO | null;
+    parked: Record<string, PendingPackDTO>;
+    rev: number;
+    updatedAt: number;
+  };
+  /** 服务端开启升级宝箱结果 */
+  'chest.open.ok': {
+    openedPacks: string[];
+    chests: number;
+    packs: Record<string, number>;
+    currentPack: string;
+    rev: number;
+    updatedAt: number;
+  };
+  /** 服务端市场刷新结果 */
+  'market.restock.ok': {
+    market: MarketDTO;
+    serverTime: number;
+    rev: number;
+    updatedAt: number;
+  };
+  /** 服务端市场领取结果 */
+  'market.claim.ok': {
+    kind: 'gold' | 'base' | 'offer';
+    packKey: string;
+    packAdded: number;
+    packCount: number;
+    market: MarketDTO;
+    freeUsed: string[];
+    trophy: TrophySnapshotDTO;
+    level: LevelDTO;
+    chests: number;
+    unlockedTrophies: TrophyUnlockItemDTO[];
+    rev: number;
+    updatedAt: number;
+  };
+  /** 服务端奖杯检查/解锁结果 */
+  'trophy.unlock.ok': {
+    trophy: TrophySnapshotDTO;
+    level: LevelDTO;
+    chests: number;
+    unlockedTrophies: TrophyUnlockItemDTO[];
+    rev: number;
+    updatedAt: number;
+  };
+  /** 服务端奖杯计数递增结果 */
+  'trophy.bump.ok': {
+    trophy: TrophySnapshotDTO;
+    level: LevelDTO;
+    chests: number;
+    unlockedTrophies: TrophyUnlockItemDTO[];
+    rev: number;
+    updatedAt: number;
   };
   /** 卡片赠送成功（已扣除原持有者卡片并写入暂存表） */
   'gift.send.ok': {
@@ -580,6 +644,10 @@ export interface ServerPayloadMap {
   /** 赠送卡片领取成功 */
   'gift.claim.ok': {
     transfer: GiftTransferDTO;
+    level: LevelDTO;
+    chests: number;
+    trophyN: Record<string, number>;
+    unlockedTrophies: TrophyUnlockItemDTO[];
     rev: number;
     updatedAt: number;
   };

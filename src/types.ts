@@ -1,5 +1,3 @@
-import type { TowerSaveState } from './core/tower';
-
 export type RarityKey = 'N' | 'R' | 'SR' | 'SSR' | 'UR';
 
 export type RarityTier = 0 | 1 | 2 | 3 | 4;
@@ -310,6 +308,113 @@ export interface SaveData {
   urPity: number;
   pvp: PvpSaveState;
   tower?: TowerSaveState;
+}
+
+export type TowerNodeType = 'battle' | 'elite' | 'camp' | 'event' | 'shop' | 'boss';
+
+export type TowerPhase = 'map' | 'reward' | 'camp' | 'event' | 'shop' | 'gameover';
+
+export interface TowerRosterUnit {
+  card: PvpSlotCard;
+  hpRatio: number;
+  fatigue: number;
+  isTemp?: boolean;
+  promoted?: boolean;
+}
+
+export type WeeklyRuleId =
+  | 'balanced'
+  | 'frugal'
+  | 'ancients'
+  | 'modern_rush'
+  | 'pierce_veil'
+  | 'high_stakes';
+
+export interface TowerNode {
+  id: string;
+  floor: number;
+  type: TowerNodeType;
+  title: string;
+  subtitle: string;
+  weekRuleId?: WeeklyRuleId;
+  enemyLineup?: PvpSlotCard[];
+  enemyScale?: number;
+}
+
+export interface TowerRelicDef {
+  id: string;
+  name: string;
+  badge: string;
+  desc: string;
+  cost: number;
+}
+
+export interface TowerRewardChoice {
+  id: string;
+  kind: 'relic' | 'draft' | 'heal' | 'budget';
+  title: string;
+  subtitle: string;
+  relicId?: string;
+  draftCard?: PvpSlotCard;
+  amount?: number;
+}
+
+export interface TowerShopItem {
+  id: string;
+  kind: 'relic' | 'heal_all' | 'revive_one' | 'draft' | 'budget';
+  title: string;
+  subtitle: string;
+  cost: number;
+  sold?: boolean;
+  relicId?: string;
+  draftCard?: PvpSlotCard;
+  amount?: number;
+}
+
+export interface TowerEventChoice {
+  id: string;
+  label: string;
+  desc: string;
+}
+
+export interface TowerEventDef {
+  id: string;
+  title: string;
+  body: string;
+  choices: TowerEventChoice[];
+}
+
+export interface TowerRunState {
+  runSeed: number;
+  floor: number;
+  maxClearedFloor: number;
+  coins: number;
+  budget: number;
+  roster: TowerRosterUnit[];
+  activeSlots: string[];
+  relicIds: string[];
+  pendingPhase: TowerPhase;
+  nodeChoices: TowerNode[];
+  activeNodeId: string | null;
+  rewardChoices?: TowerRewardChoice[];
+  activeEventId?: string;
+  shopItems?: TowerShopItem[];
+  lastReportSummary?: {
+    floor: number;
+    nodeTitle: string;
+    winner: 'A' | 'B' | 'draw';
+    rounds: number;
+    coinsGained: number;
+  };
+  log: string[];
+}
+
+export interface TowerSaveState {
+  bestFloor: number;
+  totalRuns: number;
+  totalWins: number;
+  bossesDefeated: number;
+  activeRun: TowerRunState | null;
 }
 
 export interface TrophyComputedStats {

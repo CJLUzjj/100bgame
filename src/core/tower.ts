@@ -1,4 +1,18 @@
-import type { PersonSnapshot, PvpSlotCard } from '../types';
+import type {
+  PersonSnapshot,
+  PvpSlotCard,
+  TowerEventChoice,
+  TowerEventDef,
+  TowerNode,
+  TowerNodeType,
+  TowerPhase,
+  TowerRelicDef,
+  TowerRewardChoice,
+  TowerRosterUnit,
+  TowerRunState,
+  TowerSaveState,
+  TowerShopItem,
+} from '../types';
 import {
   autoBuildLineup,
   cardCost,
@@ -26,104 +40,19 @@ import {
 import { giftId } from './packs';
 import { clamp, randomFor, TOTAL } from './rng';
 
-export type TowerNodeType = 'battle' | 'elite' | 'camp' | 'event' | 'shop' | 'boss';
-
-export type TowerPhase = 'map' | 'reward' | 'camp' | 'event' | 'shop' | 'gameover';
-
-export interface TowerRosterUnit {
-  card: PvpSlotCard;
-  hpRatio: number; // 0 = fallen, 0.01..1 = alive
-  fatigue: number; // SSR/UR gain +1 per battle played; resting 1 floor resets to 0; N/R never gain fatigue
-  isTemp?: boolean;
-  promoted?: boolean;
-}
-
-export interface TowerNode {
-  id: string;
-  floor: number;
-  type: TowerNodeType;
-  title: string;
-  subtitle: string;
-  weekRuleId?: WeeklyRuleId;
-  enemyLineup?: PvpSlotCard[];
-  enemyScale?: number;
-}
-
-export interface TowerRelicDef {
-  id: string;
-  name: string;
-  badge: string;
-  desc: string;
-  cost: number;
-}
-
-export interface TowerRewardChoice {
-  id: string;
-  kind: 'relic' | 'draft' | 'heal' | 'budget';
-  title: string;
-  subtitle: string;
-  relicId?: string;
-  draftCard?: PvpSlotCard;
-  amount?: number;
-}
-
-export interface TowerShopItem {
-  id: string;
-  kind: 'relic' | 'heal_all' | 'revive_one' | 'draft' | 'budget';
-  title: string;
-  subtitle: string;
-  cost: number;
-  sold?: boolean;
-  relicId?: string;
-  draftCard?: PvpSlotCard;
-  amount?: number;
-}
-
-export interface TowerEventChoice {
-  id: string;
-  label: string;
-  desc: string;
-}
-
-export interface TowerEventDef {
-  id: string;
-  title: string;
-  body: string;
-  choices: TowerEventChoice[];
-}
-
-export interface TowerRunState {
-  runSeed: number;
-  floor: number;
-  maxClearedFloor: number;
-  coins: number;
-  budget: number;
-  roster: TowerRosterUnit[];
-  activeSlots: string[]; // up to 5 card.keys in slot order 0..4
-  relicIds: string[];
-  pendingPhase: TowerPhase;
-  nodeChoices: TowerNode[];
-  activeNodeId: string | null;
-  rewardChoices?: TowerRewardChoice[];
-  activeEventId?: string;
-  shopItems?: TowerShopItem[];
-  lastReportSummary?: {
-    floor: number;
-    nodeTitle: string;
-    winner: 'A' | 'B' | 'draw';
-    rounds: number;
-    coinsGained: number;
-  };
-  log: string[];
-}
-
-export interface TowerSaveState {
-  bestFloor: number;
-  totalRuns: number;
-  totalWins: number;
-  bossesDefeated: number;
-  activeRun: TowerRunState | null;
-}
+export type {
+  TowerEventChoice,
+  TowerEventDef,
+  TowerNode,
+  TowerNodeType,
+  TowerPhase,
+  TowerRelicDef,
+  TowerRewardChoice,
+  TowerRosterUnit,
+  TowerRunState,
+  TowerSaveState,
+  TowerShopItem,
+} from '../types';
 
 export const TOWER_START_BUDGET = 380;
 export const TOWER_MAX_ROSTER = 10;

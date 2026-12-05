@@ -10,7 +10,6 @@ import type {
   GiftEventPayload,
   GiftTransferDTO,
   IncrementalMutation,
-  LevelDTO,
   PlayerDTO,
   PlayerShowcaseDTO,
   PlayerSummaryDTO,
@@ -187,24 +186,111 @@ export class GameClient {
     return res.type === 'player.synced' ? res.payload.rev : (baseRev ?? 0) + 1;
   }
 
-  /** 在线期间向服务器全量同步存档状态（新账号初始化 / 版本冲突修复 / 断线重连补齐），返回服务端最新 rev */
-  async syncSave(saveData: Record<string, unknown>): Promise<number> {
-    const res = await this.request('player.sync', { saveData });
-    return res.type === 'player.synced' ? res.payload.rev : 0;
-  }
-
-  /** 页面卸载/关闭前同步投递最新存档帧（无需等待响应，服务端在断线存档前串行消费） */
-  flushSaveImmediate(saveData: Record<string, unknown>): void {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.player) return;
-    try {
-      this.ws.send(JSON.stringify({ type: 'player.sync', payload: { saveData } }));
-    } catch {
-      /* ignore */
+  /** 拉取服务端最新权威存档（新号初始化或断线对齐），返回 PlayerDTO */
+  async pullAuthoritySave(initSettings?: { guideSeen?: boolean; sound?: boolean }): Promise<PlayerDTO> {
+    const res = await this.request('player.sync', initSettings ? { initSettings } : {});
+    if (res.type !== 'player.sync.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
     }
+    this.player = res.payload.player;
+    return res.payload.player;
   }
 
-  async logout(saveData?: Record<string, unknown>): Promise<void> {
-    await this.request('auth.logout', saveData ? { saveData } : {});
+  /** 请求服务端生成或恢复待开卡包 */
+  async preparePack(
+    packKey: string,
+    name?: string,
+    baseRev?: number,
+  ): Promise<ServerPayloadMap['pack.prepare.ok']> {
+    const res = await this.request('pack.prepare', { packKey, ...(name ? { name } : {}) }, baseRev);
+    if (res.type !== 'pack.prepare.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 请求服务端权威开包 */
+  async openPack(
+    packKey: string,
+    count = 1,
+    name?: string,
+    baseRev?: number,
+  ): Promise<ServerPayloadMap['pack.open.ok']> {
+    const res = await this.request(
+      'pack.open',
+      { packKey, ...(count > 1 ? { count } : {}), ...(name ? { name } : {}) },
+      baseRev,
+    );
+    if (res.type !== 'pack.open.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 切换当前选中卡包 */
+  async selectPack(currentPack: string, baseRev?: number): Promise<ServerPayloadMap['pack.select.ok']> {
+    const res = await this.request('pack.select', { currentPack }, baseRev);
+    if (res.type !== 'pack.select.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 请求服务端开启升级宝箱 */
+  async openChests(count?: number, baseRev?: number): Promise<ServerPayloadMap['chest.open.ok']> {
+    const res = await this.request('chest.open', count !== undefined ? { count } : {}, baseRev);
+    if (res.type !== 'chest.open.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 请求服务端按服务器时间检查并刷新市场货架 */
+  async restockMarket(baseRev?: number): Promise<ServerPayloadMap['market.restock.ok']> {
+    const res = await this.request('market.restock', {}, baseRev);
+    if (res.type !== 'market.restock.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 请求服务端领取市场卡包 */
+  async claimMarket(
+    kind: 'gold' | 'base' | 'offer',
+    offerIndex?: number,
+    baseRev?: number,
+  ): Promise<ServerPayloadMap['market.claim.ok']> {
+    const res = await this.request(
+      'market.claim',
+      { kind, ...(offerIndex !== undefined ? { offerIndex } : {}) },
+      baseRev,
+    );
+    if (res.type !== 'market.claim.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 请求服务端检查并解锁已达成奖杯 */
+  async unlockTrophies(baseRev?: number): Promise<ServerPayloadMap['trophy.unlock.ok']> {
+    const res = await this.request('trophy.unlock', {}, baseRev);
+    if (res.type !== 'trophy.unlock.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 奖杯计数递增（仅限分享等客户端触发事件） */
+  async bumpTrophy(field: 'shares', baseRev?: number): Promise<ServerPayloadMap['trophy.bump.ok']> {
+    const res = await this.request('trophy.bump', { field }, baseRev);
+    if (res.type !== 'trophy.bump.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  async logout(): Promise<void> {
+    await this.request('auth.logout', {});
     this.uid = null;
     this.player = null;
     this.username = null;
@@ -359,16 +445,9 @@ export class GameClient {
     return res.payload;
   }
 
-  /** 按赠送码领取卡片（原子抢占，无每日上限） */
-  async claimGift(
-    code: string,
-    extra?: { level?: LevelDTO; chests?: number },
-  ): Promise<{ transfer: GiftTransferDTO; rev: number; updatedAt: number }> {
-    const res = await this.request('gift.claim', {
-      code,
-      ...(extra?.level !== undefined ? { level: extra.level } : {}),
-      ...(extra?.chests !== undefined ? { chests: extra.chests } : {}),
-    });
+  /** 按赠送码领取卡片（原子抢占，无每日上限，经验与宝箱由服务端权威结算） */
+  async claimGift(code: string): Promise<ServerPayloadMap['gift.claim.ok']> {
+    const res = await this.request('gift.claim', { code });
     if (res.type !== 'gift.claim.ok') {
       throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
     }

@@ -7,8 +7,8 @@ import type {
   PackKind,
   PersonSnapshot,
   RarityKey,
-} from '../types';
-import { LONGEVITY_IDS, REGIONAL_RESERVES } from '../data/reservesData';
+} from '../types.js';
+import { LONGEVITY_IDS, REGIONAL_RESERVES } from '../data/reservesData.js';
 import {
   acceptsBirthDate,
   BIRTH_GROUP_WEIGHTS,
@@ -33,9 +33,9 @@ import {
   retiredHistoricalIds,
   rollBirthGroup,
   snapshot,
-} from './generator';
-import { pick, TOTAL, TOTAL_BIG, weighted } from './rng';
-import { availableWish, RECENT_WISH_LIMIT } from './wishes';
+} from './generator.js';
+import { pick, TOTAL, TOTAL_BIG, weighted } from './rng.js';
+import { availableWish, RECENT_WISH_LIMIT } from './wishes.js';
 
 export const BASE_CARD_WEIGHTS: number[] = [1000, 500, 100, 10, 1];
 export const NAME_PACK_WEIGHTS: number[] = [

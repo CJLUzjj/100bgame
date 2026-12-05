@@ -1,4 +1,4 @@
-import type { HistoricalRow } from '../types';
+import type { HistoricalRow } from '../types.js';
 
 /* Historical biography selection adapted from Pantheon 2.0 (Datawheel), CC BY-SA 4.0. https://pantheon.world/data https://creativecommons.org/licenses/by-sa/4.0/ . Office validation: WhoGov v4.0, Nyrup, Bramwell and collaborators, https://www.sv.uio.no/isv/english/people/aca/rasmussa/whogov-dataset.html . Selection, Chinese labels, date corrections, fictional talents and simulated birth ordinals are game adaptations. */
 export const decodeHistoricalId = (i: number): number => {

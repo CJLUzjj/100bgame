@@ -1,3 +1,4 @@
+import { computeLineupTotalCost } from '../game/authority.js';
 import type { PvpSlotCardDTO } from '../protocol.js';
 import type { Handler } from '../router.js';
 
@@ -35,7 +36,7 @@ export const handlePvpState: Handler<'pvp.state'> = async (ctx, session, _payloa
   session.send('pvp.state.ok', { profile, leaderboard, history }, reqId);
 };
 
-/** 发布或更新异步防守阵容 */
+/** 发布或更新异步防守阵容（服务端校验持卡并权威重算 totalCost） */
 export const handlePvpDefenseSave: Handler<'pvp.defense.save'> = async (ctx, session, payload, reqId) => {
   const player = session.player!;
   const defenseLineup = sanitizeLineup(payload.defenseLineup);
@@ -43,10 +44,23 @@ export const handlePvpDefenseSave: Handler<'pvp.defense.save'> = async (ctx, ses
     session.sendError('INVALID_INPUT', 'invalid defenseLineup', reqId);
     return;
   }
-  const totalCost =
-    typeof payload.totalCost === 'number' && Number.isFinite(payload.totalCost) && payload.totalCost >= 0
-      ? Math.round(payload.totalCost)
-      : 0;
+  const save = player.ensureSaveData();
+  const owned = new Set(Array.isArray(save.keys) ? (save.keys as string[]) : []);
+  for (const slot of defenseLineup) {
+    if (!owned.has(slot.key)) {
+      session.sendError('INVALID_INPUT', `card not owned: ${slot.key}`, reqId);
+      return;
+    }
+  }
+  const totalCost = computeLineupTotalCost(defenseLineup);
+  player.mutateSave((s) => {
+    const pvpObj =
+      s.pvp && typeof s.pvp === 'object' && !Array.isArray(s.pvp)
+        ? (s.pvp as Record<string, unknown>)
+        : {};
+    pvpObj.defenseLineup = defenseLineup;
+    s.pvp = pvpObj;
+  });
   const profile = await ctx.pvp.saveDefense(player, defenseLineup, totalCost);
   session.send('pvp.defense.ok', { profile }, reqId);
 };

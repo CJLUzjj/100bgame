@@ -108,51 +108,61 @@ async function run(): Promise<void> {
     reg,
   );
 
-  // 在线全量初始化 + 增量 RPC 同步验证
+  // 服务端权威初始化 + 命令 RPC 同步验证
   const synced = await a.req('player.sync', {
-    saveData: { draws: 6, keys: ['1:24'], favorites: [], packs: { 'base:1': 5 }, level: { lv: 2, charge: 2, tints: [1, 1] }, chests: 0 },
+    initSettings: { guideSeen: true, sound: true },
   });
-  check('player.sync -> player.synced', synced.type === 'player.synced' && synced.payload.updatedAt > 0, synced);
-
-  const openRes = await a.req(
-    'pack.open',
-    {
-      packKey: 'base:1',
-      remainingPackCount: 4,
-      currentPack: 'base:1',
-      addedKeys: ['99:120'],
-      cardWishesDelta: { '99:120': 12 },
-      wishHistory: [12],
-      draws: 7,
-      drama: { left: [3], targets: [1], queue: [] },
-      pity: { off: false, boost: 0.1 },
-      pitySR: { off: false, boost: 0 },
-      urPity: 1,
-      level: { lv: 2, charge: 3, tints: [1, 1, 1] },
-      chests: 0,
-    },
-    1,
-  );
   check(
-    'pack.open -> player.synced (incremental rev=2)',
-    openRes.type === 'player.synced' && openRes.payload.action === 'pack.open' && openRes.payload.rev === 2,
+    'player.sync -> player.sync.ok (fresh authoritative save)',
+    synced.type === 'player.sync.ok' &&
+      synced.payload.player.rev === 1 &&
+      synced.payload.player.saveData?.draws === 0,
+    synced,
+  );
+
+  const prepRes = await a.req('pack.prepare', { packKey: 'base:1' }, 1);
+  check(
+    'pack.prepare -> pack.prepare.ok (rev=2)',
+    prepRes.type === 'pack.prepare.ok' && prepRes.payload.rev === 2 && prepRes.payload.pending.cards.length === 1,
+    prepRes,
+  );
+
+  const openRes = await a.req('pack.open', { packKey: 'base:1' }, 2);
+  const openedKey = openRes.type === 'pack.open.ok' ? openRes.payload.openedCards[0]?.key ?? '' : '';
+  check(
+    'pack.open -> pack.open.ok (authoritative rev=3, draws=1)',
+    openRes.type === 'pack.open.ok' &&
+      openRes.payload.rev === 3 &&
+      openRes.payload.draws === 1 &&
+      openRes.payload.remainingPackCount === 9 &&
+      Boolean(openedKey),
     openRes,
   );
 
-  const conflict = await a.req('card.favorite', { key: '99:120', favorite: true }, 0);
+  const conflict = await a.req('card.favorite', { key: openedKey, favorite: true }, 0);
   check(
-    'stale baseRev -> VERSION_CONFLICT with serverRev=2',
+    'stale baseRev -> VERSION_CONFLICT with serverRev=3',
     conflict.type === 'error' &&
       conflict.payload.code === 'VERSION_CONFLICT' &&
-      conflict.payload.serverRev === 2,
+      conflict.payload.serverRev === 3,
     conflict,
   );
 
-  const favRes = await a.req('card.favorite', { key: '99:120', favorite: true }, 2);
+  const favRes = await a.req('card.favorite', { key: openedKey, favorite: true }, 3);
   check(
-    'card.favorite -> player.synced (incremental rev=3)',
-    favRes.type === 'player.synced' && favRes.payload.action === 'card.favorite' && favRes.payload.rev === 3,
+    'card.favorite -> player.synced (incremental rev=4)',
+    favRes.type === 'player.synced' && favRes.payload.action === 'card.favorite' && favRes.payload.rev === 4,
     favRes,
+  );
+
+  const invalidDef = await a.req('pvp.defense.save', {
+    defenseLineup: [{ key: '999999999:99', slot: 0 }],
+    totalCost: 1,
+  });
+  check(
+    'pvp.defense.save with unowned card -> INVALID_INPUT',
+    invalidDef.type === 'error' && invalidDef.payload.code === 'INVALID_INPUT',
+    invalidDef,
   );
 
   // 第二个账号注册：验证 uid 自增
@@ -174,14 +184,14 @@ async function run(): Promise<void> {
   const wrong = await b.req('auth.login', { username, password: 'wrongpass' });
   check('wrong password -> INVALID_CREDENTIALS', wrong.type === 'error' && wrong.payload.code === 'INVALID_CREDENTIALS', wrong);
 
-  // 顶号登录：旧连接先下线存档，新连接登录读档应读到 draws=7
+  // 顶号登录：旧连接先下线存档，新连接登录读档应读到 draws=1
   const login = await b.req('auth.login', { username, password });
   check(
-    'login -> auth.ok loads persisted saveData (draws=7)',
+    'login -> auth.ok loads persisted saveData (draws=1)',
     login.type === 'auth.ok' &&
       login.payload.uid === uid1 &&
       login.payload.player.name === 'Alice' &&
-      login.payload.player.saveData?.draws === 7,
+      login.payload.player.saveData?.draws === 1,
     login,
   );
 
@@ -190,10 +200,15 @@ async function run(): Promise<void> {
   await sleep(200);
   check('old session closed with 4001', a.closeCode === 4001, a.closeCode);
 
-  // 登出携带最新存档（draws=15），验证登出存档与恢复登录读档
-  const out = await b.req('auth.logout', {
-    saveData: { draws: 15, keys: ['1:24', '2:36'], level: { lv: 3, charge: 0, tints: [] } },
-  });
+  // 市场权威领取基础包，然后登出验证存档持久化
+  const marketClaim = await b.req('market.claim', { kind: 'base' });
+  check(
+    'market.claim(base) -> market.claim.ok',
+    marketClaim.type === 'market.claim.ok' && marketClaim.payload.packKey === 'base:1',
+    marketClaim,
+  );
+
+  const out = await b.req('auth.logout', {});
   check('logout -> auth.loggedOut', out.type === 'auth.loggedOut', out);
 
   const regToken = reg.type === 'auth.ok' ? reg.payload.resumeToken : '';
@@ -203,10 +218,10 @@ async function run(): Promise<void> {
 
   const resumed = await b.req('auth.resume', { token: regToken });
   check(
-    'resume with token -> loads updated saveData (draws=15)',
+    'resume with token -> loads persisted authoritative saveData (draws=1)',
     resumed.type === 'auth.ok' &&
       resumed.payload.uid === uid1 &&
-      resumed.payload.player.saveData?.draws === 15,
+      resumed.payload.player.saveData?.draws === 1,
     resumed,
   );
   check(
@@ -214,8 +229,8 @@ async function run(): Promise<void> {
     resumed.type === 'auth.ok' && !!resumed.payload.resumeToken && resumed.payload.resumeToken !== regToken,
   );
 
-  // 模拟直接断线（关闭浏览器标签页）：发送同步后立即关闭连接，重连登录检查下线存档
-  await b.req('player.sync', { saveData: { draws: 28, keys: ['1:24', '2:36', '3:48'] } });
+  // 模拟直接断线：再开一包后立即关闭连接，重连登录检查下线存档（draws=2）
+  await b.req('pack.open', { packKey: 'base:1' });
   b.close();
   await sleep(250);
 
@@ -223,8 +238,8 @@ async function run(): Promise<void> {
   await c.next((m) => m.type === 'session.welcome');
   const relogin = await c.req('auth.login', { username, password });
   check(
-    'disconnect offline save -> next login loads draws=28',
-    relogin.type === 'auth.ok' && relogin.payload.player.saveData?.draws === 28,
+    'disconnect offline save -> next login loads draws=2',
+    relogin.type === 'auth.ok' && relogin.payload.player.saveData?.draws === 2,
     relogin,
   );
   c.close();

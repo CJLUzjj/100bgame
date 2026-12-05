@@ -5,16 +5,16 @@ import type {
   PersonAttribute,
   PersonSnapshot,
   WishItem,
-} from '../types';
+} from '../types.js';
 import {
   HISTORICAL_PROFILES,
   HISTORICAL_WISH_FIXES,
   HISTORICAL_WISH_REPLACEMENTS,
-} from '../data/editorialTalents';
-import { FAMOUS_OWN_WISHES } from '../data/historicalData';
-import { PROFILES } from '../data/worldData';
-import { historicalById } from './historicalBase';
-import { CHIANG_ID, pick, randomFor, tokens } from './rng';
+} from '../data/editorialTalents.js';
+import { FAMOUS_OWN_WISHES } from '../data/historicalData.js';
+import { PROFILES } from '../data/worldData.js';
+import { historicalById } from './historicalBase.js';
+import { CHIANG_ID, pick, randomFor, tokens } from './rng.js';
 
 export const historicalProfile = (id: number): HistoricalProfileTuple | null =>
   Object.hasOwn(HISTORICAL_PROFILES, String(id)) ? HISTORICAL_PROFILES[String(id)]! : null;

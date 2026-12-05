@@ -3,7 +3,9 @@ import type { GiftTransferDoc, MongoDatabase } from '../db/mongo.js';
 import { createLogger } from '../logger.js';
 import type { Player } from '../player/player.js';
 import type { PlayerStore } from '../player/playerStore.js';
-import type { GiftTransferDTO, LevelDTO } from '../protocol.js';
+import { loadPerson } from '../../src/core/generator.js';
+import { applyExpForTiers, checkAndUnlockTrophies, ensureChests, ensureLevel, ensureTrophy } from '../game/authority.js';
+import type { GiftTransferDTO, LevelDTO, TrophyUnlockItemDTO } from '../protocol.js';
 import type { SessionManager } from '../session.js';
 
 const log = createLogger('gift');
@@ -117,7 +119,16 @@ export type GiftLookupResult =
     };
 
 export type GiftClaimResult =
-  | { ok: true; transfer: GiftTransferDTO; rev: number; updatedAt: number }
+  | {
+      ok: true;
+      transfer: GiftTransferDTO;
+      level: LevelDTO;
+      chests: number;
+      trophyN: Record<string, number>;
+      unlockedTrophies: TrophyUnlockItemDTO[];
+      rev: number;
+      updatedAt: number;
+    }
   | {
       ok: false;
       code: 'NOT_FOUND' | 'GIFT_CLAIMED' | 'GIFT_EXPIRED' | 'GIFT_SELF' | 'ALREADY_OWNED';
@@ -321,12 +332,8 @@ export class GiftStore {
     };
   }
 
-  /** 按赠送码原子领取卡片（无每日领取上限） */
-  async claimGift(
-    player: Player,
-    rawCode: string,
-    extra?: { level?: LevelDTO; chests?: number },
-  ): Promise<GiftClaimResult> {
+  /** 按赠送码原子领取卡片（无每日领取上限，经验与宝箱由服务端权威结算） */
+  async claimGift(player: Player, rawCode: string): Promise<GiftClaimResult> {
     const code = normalizeGiftCode(rawCode);
     if (!code) {
       return { ok: false, code: 'NOT_FOUND', message: 'invalid gift code' };
@@ -406,6 +413,18 @@ export class GiftStore {
       return { ok: false, code: 'ALREADY_OWNED', message: 'card already owned' };
     }
 
+    let claimedTier = 0;
+    try {
+      claimedTier = loadPerson(claimed.cardKey).tier;
+    } catch {
+      claimedTier = 0;
+    }
+
+    let levelAfter: LevelDTO = { lv: 1, charge: 0, tints: [] };
+    let chestsAfter = 0;
+    let trophyNAfter: Record<string, number> = {};
+    let unlockedTrophies: TrophyUnlockItemDTO[] = [];
+
     player.mutateSave((s) => {
       const kArr = ensureArray<string>(s, 'keys');
       if (!kArr.includes(claimed.cardKey)) kArr.push(claimed.cardKey);
@@ -421,11 +440,15 @@ export class GiftStore {
         const pMap = ensureMap<string>(s, 'pastLives');
         pMap[claimed.cardKey] = claimed.pastLife;
       }
-      if (extra?.level) s.level = extra.level;
-      if (extra?.chests !== undefined) s.chests = extra.chests;
 
       const tn = ensureTrophyN(s);
       tn.gifts = (typeof tn.gifts === 'number' && Number.isFinite(tn.gifts) ? tn.gifts : 0) + 1;
+
+      applyExpForTiers(s, [claimedTier]);
+      unlockedTrophies = checkAndUnlockTrophies(s);
+      levelAfter = ensureLevel(s);
+      chestsAfter = ensureChests(s);
+      trophyNAfter = { ...ensureTrophy(s).n };
     });
 
     await this.players.flushPlayer(player);
@@ -446,6 +469,10 @@ export class GiftStore {
     return {
       ok: true,
       transfer: dto,
+      level: levelAfter,
+      chests: chestsAfter,
+      trophyN: trophyNAfter,
+      unlockedTrophies,
       rev: player.rev,
       updatedAt: player.updatedAt,
     };

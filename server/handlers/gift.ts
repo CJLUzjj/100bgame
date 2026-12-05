@@ -1,4 +1,3 @@
-import type { LevelDTO } from '../protocol.js';
 import type { Handler } from '../router.js';
 import type { Session } from '../session.js';
 import type { Player } from '../player/player.js';
@@ -13,29 +12,12 @@ function requirePlayer(session: Session, reqId: string | undefined): Player | nu
   return session.player;
 }
 
-function isNonNegInt(v: unknown): v is number {
-  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
-}
-
 function isString(v: unknown, maxLen = 64): v is string {
   return typeof v === 'string' && v.length > 0 && v.length <= maxLen;
 }
 
 function isSafeKey(v: string): boolean {
   return !FORBIDDEN_KEYS.has(v);
-}
-
-function isValidLevel(v: unknown): v is LevelDTO {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
-  const o = v as Record<string, unknown>;
-  return (
-    isNonNegInt(o.lv) &&
-    o.lv >= 1 &&
-    isNonNegInt(o.charge) &&
-    Array.isArray(o.tints) &&
-    o.tints.length <= 200 &&
-    o.tints.every((t) => isNonNegInt(t) && t <= 10)
-  );
 }
 
 /** 1. 赠送卡片：扣卡并写入暂存表（有效期 1 小时，不可撤回，超时自动退回） */
@@ -85,22 +67,15 @@ export const handleGiftLookup: Handler<'gift.lookup'> = async (ctx, session, pay
   );
 };
 
-/** 3. 按赠送码原子领取卡片（无每日领取上限） */
+/** 3. 按赠送码原子领取卡片（无每日领取上限，经验与宝箱由服务端权威结算） */
 export const handleGiftClaim: Handler<'gift.claim'> = async (ctx, session, payload, reqId) => {
   const player = requirePlayer(session, reqId);
   if (!player) return;
-  if (
-    !isString(payload.code, 64) ||
-    (payload.level !== undefined && !isValidLevel(payload.level)) ||
-    (payload.chests !== undefined && !isNonNegInt(payload.chests))
-  ) {
+  if (!isString(payload.code, 64)) {
     session.sendError('INVALID_INPUT', 'invalid gift.claim payload', reqId);
     return;
   }
-  const res = await ctx.gifts.claimGift(player, payload.code, {
-    ...(payload.level !== undefined ? { level: payload.level } : {}),
-    ...(payload.chests !== undefined ? { chests: payload.chests } : {}),
-  });
+  const res = await ctx.gifts.claimGift(player, payload.code);
   if (!res.ok) {
     session.sendError(res.code, res.message, reqId);
     return;
@@ -109,6 +84,10 @@ export const handleGiftClaim: Handler<'gift.claim'> = async (ctx, session, paylo
     'gift.claim.ok',
     {
       transfer: res.transfer,
+      level: res.level,
+      chests: res.chests,
+      trophyN: res.trophyN,
+      unlockedTrophies: res.unlockedTrophies,
       rev: res.rev,
       updatedAt: res.updatedAt,
     },

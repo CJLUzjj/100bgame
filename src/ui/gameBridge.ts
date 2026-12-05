@@ -3,7 +3,7 @@ import type {
   GiftEventPayload,
   GiftTransferDTO,
   IncrementalMutation,
-  LevelDTO,
+  PlayerDTO,
   PlayerShowcaseDTO,
   PlayerSummaryDTO,
   PvpOpponentDTO,
@@ -11,6 +11,7 @@ import type {
   PvpReportResultPayload,
   PvpSlotCardDTO,
   PvpStatePayload,
+  ServerPayloadMap,
   SocialEventPayload,
   SocialListPayload,
   SocialSearchPayload,
@@ -60,15 +61,25 @@ export interface PvpTransport {
   getTowerLeaderboard?: () => Promise<TowerLeaderboardPayload>;
 }
 
+export interface AuthorityTransport {
+  isOnline: () => boolean;
+  pullSave: (initSettings?: { guideSeen?: boolean; sound?: boolean }) => Promise<PlayerDTO>;
+  preparePack: (packKey: string, name?: string) => Promise<ServerPayloadMap['pack.prepare.ok']>;
+  openPack: (packKey: string, count?: number, name?: string) => Promise<ServerPayloadMap['pack.open.ok']>;
+  selectPack: (currentPack: string) => Promise<ServerPayloadMap['pack.select.ok']>;
+  openChests: (count?: number) => Promise<ServerPayloadMap['chest.open.ok']>;
+  restockMarket: () => Promise<ServerPayloadMap['market.restock.ok']>;
+  claimMarket: (kind: 'gold' | 'base' | 'offer', offerIndex?: number) => Promise<ServerPayloadMap['market.claim.ok']>;
+  unlockTrophies: () => Promise<ServerPayloadMap['trophy.unlock.ok']>;
+  bumpTrophy: (field: 'shares') => Promise<ServerPayloadMap['trophy.bump.ok']>;
+}
+
 export interface GiftTransport {
   isOnline: () => boolean;
   openLoginGate: () => void;
   sendGift: (key: string) => Promise<{ transfer: GiftTransferDTO; rev: number; updatedAt: number }>;
   lookupGift: (code: string) => Promise<{ transfer: GiftTransferDTO; alreadyOwned: boolean }>;
-  claimGift: (
-    code: string,
-    extra?: { level?: LevelDTO; chests?: number },
-  ) => Promise<{ transfer: GiftTransferDTO; rev: number; updatedAt: number }>;
+  claimGift: (code: string) => Promise<ServerPayloadMap['gift.claim.ok']>;
   listGifts: () => Promise<{ pending: GiftTransferDTO[]; history: GiftTransferDTO[] }>;
   onGiftEvent: (fn: (payload: GiftEventPayload) => void) => () => void;
 }
@@ -78,6 +89,7 @@ export interface GameRuntimeBridge {
   serializeSave: () => Record<string, unknown>;
   setOnlineSyncHandler: (handler: ((snapshot: Record<string, unknown>) => void) | null) => void;
   setOnlineMutationHandler: (handler: ((mutation: IncrementalMutation) => void) | null) => void;
+  attachAuthorityTransport: (transport: AuthorityTransport) => void;
   attachSocialTransport: (transport: SocialTransport) => void;
   attachPvpTransport: (transport: PvpTransport) => void;
   attachGiftTransport: (transport: GiftTransport) => void;

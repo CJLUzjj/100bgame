@@ -2,7 +2,6 @@ import type { AuthResult } from '../account/accountService.js';
 import { createLogger } from '../logger.js';
 import type { Handler, ServerContext } from '../router.js';
 import type { Session } from '../session.js';
-import { isValidSaveObject } from './player.js';
 import { notifyFriendsPresence } from './social.js';
 
 const log = createLogger('auth');
@@ -181,10 +180,7 @@ export const handleResume: Handler<'auth.resume'> = (ctx, session, payload, reqI
     peekResumeUid(payload.token),
   );
 
-export const handleLogout: Handler<'auth.logout'> = async (ctx, session, payload, reqId) => {
-  if (session.player && isValidSaveObject(payload.saveData)) {
-    session.player.updateSave(payload.saveData);
-  }
+export const handleLogout: Handler<'auth.logout'> = async (ctx, session, _payload, reqId) => {
   const token = session.resumeToken;
   const detached = ctx.sessions.unbindPlayer(session);
   if (detached) {

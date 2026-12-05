@@ -78,6 +78,7 @@ import {
   stepGrade,
   syncTrophyFromSave,
   tn,
+  TROPHY_TRACKS,
   trophyDay,
   trophyFirstRun,
   trophyOnPack,
@@ -157,11 +158,18 @@ import type {
   GiftEventPayload,
   GiftTransferDTO,
   LevelDTO,
-  PackHighlightDTO,
+  ServerPayloadMap,
+  TrophySnapshotDTO,
+  TrophyUnlockItemDTO,
 } from '../../server/protocol.ts';
 import { GameClientError } from '../net/gameClient';
 import { portrait, releasePortrait } from '../render/portrait';
-import type { BootProgressEvent, GameRuntimeBridge, GiftTransport } from './gameBridge';
+import type {
+  AuthorityTransport,
+  BootProgressEvent,
+  GameRuntimeBridge,
+  GiftTransport,
+} from './gameBridge';
 import { icon, mountStaticIcons } from './icons';
 import { createPvpController } from './pvp';
 import { createTowerController } from './tower';
@@ -241,6 +249,44 @@ export async function bootApp(
   const dialog = byId<HTMLDialogElement>('dialog');
   const packWrap = byId('packWrap');
   const ctaRow = document.querySelector<HTMLElement>('.cta-row')!;
+
+  let authorityTransport: AuthorityTransport | null = null;
+  const isAuthorityOnline = (): boolean =>
+    playMode === 'online' && Boolean(authorityTransport?.isOnline());
+
+  const packRpcLoadingEl = document.createElement('div');
+  packRpcLoadingEl.className = 'pack-rpc-loading';
+  packRpcLoadingEl.hidden = true;
+  packRpcLoadingEl.innerHTML = '<span class="rpc-spin" aria-hidden="true"></span><span class="rpc-loading-text">正在开启卡包…</span>';
+  document.body.appendChild(packRpcLoadingEl);
+
+  function setPackRpcLoading(show: boolean, text = '正在开启卡包…'): void {
+    const labelEl = packRpcLoadingEl.querySelector<HTMLElement>('.rpc-loading-text');
+    if (labelEl && labelEl.textContent !== text) labelEl.textContent = text;
+    packRpcLoadingEl.hidden = !show;
+  }
+
+  const rpcToastEl = document.createElement('div');
+  rpcToastEl.className = 'rpc-toast';
+  rpcToastEl.hidden = true;
+  document.body.appendChild(rpcToastEl);
+  let rpcToastTimer: ReturnType<typeof setTimeout> | 0 = 0;
+
+  function showRpcNotice(msg: string): void {
+    rpcToastEl.textContent = msg;
+    rpcToastEl.hidden = false;
+    if (rpcToastTimer) clearTimeout(rpcToastTimer);
+    rpcToastTimer = setTimeout(() => {
+      rpcToastEl.hidden = true;
+      rpcToastTimer = 0;
+    }, 2600);
+  }
+
+  let inFlightOpenRpc: {
+    packKey: string;
+    count: number;
+    promise: Promise<ServerPayloadMap['pack.open.ok']>;
+  } | null = null;
 
   type ResultSource =
     | 'home'
@@ -983,18 +1029,42 @@ export async function bootApp(
     return { key: parkedKey, pending: parkedPending };
   }
 
+  let prepareInFlightPack: string | null = null;
+
   function createPending(): void {
-    if (pending && (save.pending?.pack ?? 'base:1') !== save.currentPack) {
-      const parkedPrev = parkPending();
-      if (parkedPrev) {
-        commitSave({
-          type: 'pack.select',
-          payload: {
-            currentPack: save.currentPack,
-            parked: { key: parkedPrev.key, pending: clonePending(parkedPrev.pending) },
-          },
-        });
+    if (isAuthorityOnline()) {
+      if (pending && (save.pending?.pack ?? 'base:1') === save.currentPack) return;
+      const targetPack = save.currentPack;
+      if ((save.packs[targetPack] ?? 0) <= 0) return;
+      const parked = save.parked?.[targetPack];
+      if (parked) {
+        delete save.parked[targetPack];
+        save.pending = parked;
+        pending = savedPending();
+        if (parked.name) pastName = parked.name;
       }
+      if (prepareInFlightPack === targetPack) return;
+      prepareInFlightPack = targetPack;
+      const nameArg = namePackKind() ? pastName : undefined;
+      void authorityTransport!
+        .preparePack(targetPack, nameArg)
+        .then((res) => {
+          if (prepareInFlightPack === targetPack) prepareInFlightPack = null;
+          if (save.currentPack !== res.currentPack) return;
+          save.pending = res.pending;
+          save.parked = res.parked;
+          pending = savedPending();
+          if (res.pending.name) pastName = res.pending.name;
+          counters();
+        })
+        .catch(() => {
+          if (prepareInFlightPack === targetPack) prepareInFlightPack = null;
+        });
+      counters();
+      return;
+    }
+    if (pending && (save.pending?.pack ?? 'base:1') !== save.currentPack) {
+      parkPending();
     }
     if (pending) return;
     const parked = save.parked?.[save.currentPack];
@@ -1003,10 +1073,6 @@ export async function bootApp(
       save.pending = parked;
       pending = savedPending();
       if (parked.name) pastName = parked.name;
-      commitSave({
-        type: 'pack.prepare',
-        payload: { pending: clonePending(save.pending), unparkedKey: save.currentPack },
-      });
       counters();
       return;
     }
@@ -1020,10 +1086,6 @@ export async function bootApp(
         name: pastName,
         rest: [],
       };
-      commitSave({
-        type: 'pack.prepare',
-        payload: { pending: clonePending(save.pending) },
-      });
       counters();
       return;
     }
@@ -1037,10 +1099,6 @@ export async function bootApp(
         name: pastName,
         rest: [],
       };
-      commitSave({
-        type: 'pack.prepare',
-        payload: { pending: clonePending(save.pending) },
-      });
       counters();
       return;
     }
@@ -1054,10 +1112,6 @@ export async function bootApp(
     };
     if (namePackKind() === 'namesake') save.pending.name = pastName;
     save.pending.rest = drawPackRest(pending, next.queue, save.currentPack);
-    commitSave({
-      type: 'pack.prepare',
-      payload: { pending: clonePending(save.pending) },
-    });
     counters();
   }
 
@@ -1183,7 +1237,8 @@ export async function bootApp(
       cancelTearFrame();
       setTear(1);
       clearGrip();
-      finishPack();
+      startOnlineOpenRpc();
+      void finishPack();
       return;
     }
     cancelTearFrame();
@@ -1203,13 +1258,28 @@ export async function bootApp(
     clearGrip();
     if (progress >= 1) {
       cancelTearFrame();
-      finishPack();
+      startOnlineOpenRpc();
+      void finishPack();
     } else if (tap) {
       clickBlocked = false;
       autoTear(event);
     } else {
       springBack();
     }
+  }
+
+  function startOnlineOpenRpc(): void {
+    if (!isAuthorityOnline() || inFlightOpenRpc) return;
+    const packKey = save.pending?.pack ?? save.currentPack;
+    const ownedCount = save.packs[packKey] ?? 0;
+    if (ownedCount <= 0) return;
+    const count =
+      openAllPending && isBasePack(packKey) && ownedCount > 1
+        ? Math.min(ownedCount, Math.max(1, shownCount(packKey)))
+        : 1;
+    const nameArg = namePackKind() ? pastName : undefined;
+    const promise = authorityTransport!.openPack(packKey, count, nameArg);
+    inFlightOpenRpc = { packKey, count, promise };
   }
 
   function autoTear(event: MouseEvent | PointerEvent): void {
@@ -1228,6 +1298,7 @@ export async function bootApp(
     dismissGuide();
     cancelTearFrame();
     createPending();
+    startOnlineOpenRpc();
     animateTear();
   }
 
@@ -1265,7 +1336,7 @@ export async function bootApp(
         }
         tearFrame = 0;
         opening = false;
-        finishPack();
+        void finishPack();
       } catch (e) {
         console.warn('Pack animation interrupted', e);
         recoverPackInput();
@@ -1289,6 +1360,7 @@ export async function bootApp(
     cancelTearFrame();
     openAllPending = true;
     createPending();
+    startOnlineOpenRpc();
     animateTear();
   });
 
@@ -1335,176 +1407,186 @@ export async function bootApp(
     }
   }
 
-  function finishPack(): void {
+  async function finishPack(): Promise<void> {
     const openAll = openAllPending;
     openAllPending = false;
-    if (opening || progress < 1 || !pending || !hasPack()) return;
+    if (opening || progress < 1 || (!isAuthorityOnline() && !pending) || !hasPack()) return;
     opening = true;
     pouch.setAttribute('aria-busy', 'true');
-    let person = pending;
-    revealQueue = [];
     const packKey = save.pending?.pack ?? save.currentPack;
-    const total = packCards(packKey);
     const ownedCount = save.packs[packKey] ?? 0;
     const packsToOpen =
       openAll && isBasePack(packKey) && ownedCount > 1
         ? Math.min(ownedCount, Math.max(1, shownCount(packKey)))
         : 1;
-    const pityProgress = packPityProgress();
-    const rest = save.pending?.rest;
-    const prevTrophyDay = save.trophy?.day ?? '';
-    const prevTrophyKinds = new Set(save.trophy?.kinds ?? []);
-    const prevTrophyN: Record<string, number> = { ...(save.trophy?.n ?? {}) };
-    const addedKeys: string[] = [];
-    const addedKeySet = new Set<string>();
-    const cardWishesDelta: Record<string, number | null> = {};
-    let pastLifeDelta: { key: string; name: string } | undefined;
-    let nameOverrideDelta: { key: string; name: string } | undefined;
 
-    const wishHistorySet = new Set(save.wishHistory);
-    const collect = (who: PersonSnapshot, queue: string[], defaultWishId?: number) => {
-      const evicted = save.wishHistory.length >= RECENT_WISH_LIMIT ? save.wishHistory[0] : undefined;
-      collectCard(who, queue, defaultWishId);
-      const nextWish = who.wishId || 0;
-      wishHistorySet.add(nextWish);
-      if (evicted !== undefined && evicted !== nextWish && !save.wishHistory.includes(evicted)) {
-        wishHistorySet.delete(evicted);
+    let person: PersonSnapshot;
+    if (isAuthorityOnline()) {
+      if (!inFlightOpenRpc) {
+        const nameArg = namePackKind() ? pastName : undefined;
+        inFlightOpenRpc = {
+          packKey,
+          count: packsToOpen,
+          promise: authorityTransport!.openPack(packKey, packsToOpen, nameArg),
+        };
       }
-      const key = personKey(who);
-      if (!addedKeySet.has(key)) {
-        addedKeySet.add(key);
-        addedKeys.push(key);
+      const rpc = inFlightOpenRpc;
+      let done = false;
+      const loadingTimer = window.setTimeout(() => {
+        if (!done) setPackRpcLoading(true, '正在开启卡包…');
+      }, 30);
+
+      let res: ServerPayloadMap['pack.open.ok'];
+      try {
+        res = await rpc.promise;
+      } catch (err) {
+        done = true;
+        clearTimeout(loadingTimer);
+        setPackRpcLoading(false);
+        inFlightOpenRpc = null;
+        recoverPackInput();
+        showRpcNotice(err instanceof GameClientError ? err.message : '开启卡包失败，请稍后重试');
+        return;
+      } finally {
+        done = true;
+        clearTimeout(loadingTimer);
+        setPackRpcLoading(false);
+        if (inFlightOpenRpc === rpc) inFlightOpenRpc = null;
       }
-      cardWishesDelta[key] = Object.hasOwn(save.cardWishes, key) ? save.cardWishes[key]! : null;
-      advancePackPity(pityProgress, who.tier);
-    };
-    if (save.pending?.name && packKey.split(':')[0] === 'past') {
-      const pk = personKey(person);
-      (save.pastLives ??= {})[pk] = save.pending.name;
-      pastLifeDelta = { key: pk, name: save.pending.name };
-      pastName = '';
-    }
-    if (save.pending?.name && packKey.split(':')[0] === 'namesake') {
-      const pk = personKey(person);
-      (save.nameOverrides ??= {})[pk] = save.pending.name;
-      nameOverrideDelta = { key: pk, name: save.pending.name };
-      person = { ...person, name: save.pending.name };
-      pastName = '';
-    }
-    save.draws++;
-    trophyDay();
-    const firstPackPeople: PersonSnapshot[] = [person];
-    collect(person, save.pending?.queue ?? save.drama.queue);
-    if (rest) {
-      for (const c of rest) {
-        const who = applyWish(loadPerson(c.key), c.wishId);
-        collect(who, c.queue);
-        revealQueue.push(who);
-        firstPackPeople.push(who);
+
+      const ownedSet = new Set(save.keys);
+      const allOpened: PersonSnapshot[] = [];
+      for (const item of res.openedCards) {
+        if (!ownedSet.has(item.key)) {
+          ownedSet.add(item.key);
+          save.keys.push(item.key);
+        }
+        let p = applyWish(loadPerson(item.key), item.wishId);
+        if (res.nameOverridesDelta?.[item.key]) {
+          p = { ...p, name: res.nameOverridesDelta[item.key]! };
+        }
+        allOpened.push(p);
       }
+      for (const [k, v] of Object.entries(res.cardWishesDelta)) {
+        if (v === null) delete save.cardWishes[k];
+        else save.cardWishes[k] = v;
+      }
+      if (res.pastLivesDelta) {
+        Object.assign((save.pastLives ??= {}), res.pastLivesDelta);
+        pastName = '';
+      }
+      if (res.nameOverridesDelta) {
+        Object.assign((save.nameOverrides ??= {}), res.nameOverridesDelta);
+        pastName = '';
+      }
+      save.wishHistory = res.wishHistory.slice();
+      save.draws = res.draws;
+      save.drama = {
+        left: res.drama.left.slice(),
+        targets: res.drama.targets.slice(),
+        queue: res.drama.queue.slice(),
+      };
+      save.pity = { ...res.pity };
+      save.pitySR = { ...res.pitySR };
+      save.urPity = res.urPity;
+      if (res.remainingPackCount <= 0) {
+        delete save.packs[res.packKey];
+      } else {
+        save.packs[res.packKey] = res.remainingPackCount;
+      }
+      save.currentPack = res.currentPack;
+      save.pending = null;
+
+      person = allOpened[0]!;
+      revealQueue = allOpened.slice(1);
+      revealTotal = allOpened.length;
+      openedBatch = allOpened.slice();
+
+      const beforeLv = levelShown.lv;
+      save.level = { lv: res.level.lv, charge: res.level.charge, tints: res.level.tints.slice() };
+      save.chests = res.chests;
+      applyLevel();
+      if (save.level.lv > beforeLv) levelFrom ??= beforeLv;
+      enqueueChargeVisual(allOpened.map((p) => p.tier));
+      applyServerTrophyUnlocks(res.unlockedTrophies, res.level, res.chests, res.trophy, false);
     } else {
-      for (let n = 1; n < total; n++) {
-        const next = drawFromPack(packKey, save.drama, pityProgress.lv);
-        const who = availableWish(next.person, wishHistorySet);
-        collect(who, next.queue, next.person.wishId);
-        revealQueue.push(who);
-        firstPackPeople.push(who);
+      let localPerson = pending!;
+      revealQueue = [];
+      const total = packCards(packKey);
+      const pityProgress = packPityProgress();
+      const rest = save.pending?.rest;
+      const wishHistorySet = new Set(save.wishHistory);
+      const collect = (who: PersonSnapshot, queue: string[], defaultWishId?: number) => {
+        const evicted = save.wishHistory.length >= RECENT_WISH_LIMIT ? save.wishHistory[0] : undefined;
+        collectCard(who, queue, defaultWishId);
+        const nextWish = who.wishId || 0;
+        wishHistorySet.add(nextWish);
+        if (evicted !== undefined && evicted !== nextWish && !save.wishHistory.includes(evicted)) {
+          wishHistorySet.delete(evicted);
+        }
+        advancePackPity(pityProgress, who.tier);
+      };
+      if (save.pending?.name && packKey.split(':')[0] === 'past') {
+        const pk = personKey(localPerson);
+        (save.pastLives ??= {})[pk] = save.pending.name;
+        pastName = '';
       }
-    }
-    trophyOnPack(packKey, firstPackPeople);
-    pityAfterPack(firstPackPeople);
-    for (let packIndex = 1; packIndex < packsToOpen; packIndex++) {
+      if (save.pending?.name && packKey.split(':')[0] === 'namesake') {
+        const pk = personKey(localPerson);
+        (save.nameOverrides ??= {})[pk] = save.pending.name;
+        localPerson = { ...localPerson, name: save.pending.name };
+        pastName = '';
+      }
       save.draws++;
-      const packPeople: PersonSnapshot[] = [];
-      for (let n = 0; n < total; n++) {
-        const next = drawFromPack(packKey, save.drama, pityProgress.lv);
-        const who = availableWish(next.person, wishHistorySet);
-        collect(who, next.queue, next.person.wishId);
-        revealQueue.push(who);
-        packPeople.push(who);
-      }
-      trophyOnPack(packKey, packPeople);
-      pityAfterPack(packPeople);
-    }
-    revealTotal = 1 + revealQueue.length;
-    if (save.packs[packKey]) {
-      save.packs[packKey] -= packsToOpen;
-      if (save.packs[packKey] <= 0) {
-        delete save.packs[packKey];
-        save.currentPack = ownedPacks()[0] ?? 'base:1';
-      }
-    }
-    save.pending = null;
-    const allOpened = [person, ...revealQueue];
-    openedBatch = allOpened.slice();
-    addCharge(allOpened.map((p) => p.tier));
-
-    const highlights: PackHighlightDTO[] = [];
-    const highlightKeys = new Set<string>();
-    for (const who of allOpened) {
-      if (who.tier !== 4) continue;
-      const key = personKey(who);
-      if (highlightKeys.has(key)) continue;
-      highlightKeys.add(key);
-      highlights.push({
-        key,
-        ...(who.wishId !== undefined ? { wishId: who.wishId } : {}),
-        tier: who.tier,
-        score: who.score,
-        name: who.name,
-        role: who.role ?? '',
-        historical: Boolean(who.historical),
-      });
-      if (highlights.length >= 3) break;
-    }
-
-    const trophyDeltaN: Record<string, number> = {};
-    let hasTrophyN = false;
-    if (save.trophy?.n) {
-      for (const [k, v] of Object.entries(save.trophy.n)) {
-        if (prevTrophyN[k] !== v) {
-          trophyDeltaN[k] = v;
-          hasTrophyN = true;
+      trophyDay();
+      const firstPackPeople: PersonSnapshot[] = [localPerson];
+      collect(localPerson, save.pending?.queue ?? save.drama.queue);
+      if (rest) {
+        for (const c of rest) {
+          const who = applyWish(loadPerson(c.key), c.wishId);
+          collect(who, c.queue);
+          revealQueue.push(who);
+          firstPackPeople.push(who);
+        }
+      } else {
+        for (let n = 1; n < total; n++) {
+          const next = drawFromPack(packKey, save.drama, pityProgress.lv);
+          const who = availableWish(next.person, wishHistorySet);
+          collect(who, next.queue, next.person.wishId);
+          revealQueue.push(who);
+          firstPackPeople.push(who);
         }
       }
+      trophyOnPack(packKey, firstPackPeople);
+      pityAfterPack(firstPackPeople);
+      for (let packIndex = 1; packIndex < packsToOpen; packIndex++) {
+        save.draws++;
+        const packPeople: PersonSnapshot[] = [];
+        for (let n = 0; n < total; n++) {
+          const next = drawFromPack(packKey, save.drama, pityProgress.lv);
+          const who = availableWish(next.person, wishHistorySet);
+          collect(who, next.queue, next.person.wishId);
+          revealQueue.push(who);
+          packPeople.push(who);
+        }
+        trophyOnPack(packKey, packPeople);
+        pityAfterPack(packPeople);
+      }
+      revealTotal = 1 + revealQueue.length;
+      if (save.packs[packKey]) {
+        save.packs[packKey] -= packsToOpen;
+        if (save.packs[packKey] <= 0) {
+          delete save.packs[packKey];
+          save.currentPack = ownedPacks()[0] ?? 'base:1';
+        }
+      }
+      save.pending = null;
+      const allOpened = [localPerson, ...revealQueue];
+      openedBatch = allOpened.slice();
+      addCharge(allOpened.map((p) => p.tier));
+      person = localPerson;
     }
-    const addedKinds = (save.trophy?.kinds ?? []).filter((k) => !prevTrophyKinds.has(k));
-    const dayChanged = save.trophy?.day !== undefined && save.trophy.day !== prevTrophyDay;
-    const trophyDelta =
-      dayChanged || addedKinds.length || hasTrophyN
-        ? {
-            ...(dayChanged ? { day: save.trophy!.day } : {}),
-            ...(addedKinds.length ? { addedKinds } : {}),
-            ...(hasTrophyN ? { n: trophyDeltaN } : {}),
-          }
-        : undefined;
 
-    commitSave({
-      type: 'pack.open',
-      payload: {
-        packKey,
-        remainingPackCount: save.packs[packKey] ?? 0,
-        currentPack: save.currentPack,
-        addedKeys,
-        cardWishesDelta,
-        wishHistory: save.wishHistory.slice(),
-        draws: save.draws,
-        drama: {
-          left: save.drama.left.slice(),
-          targets: save.drama.targets.slice(),
-          queue: save.drama.queue.slice(),
-        },
-        pity: { ...save.pity },
-        pitySR: { ...save.pitySR },
-        urPity: save.urPity,
-        level: cloneLevel(),
-        chests: save.chests,
-        ...(pastLifeDelta ? { pastLife: pastLifeDelta } : {}),
-        ...(nameOverrideDelta ? { nameOverride: nameOverrideDelta } : {}),
-        ...(trophyDelta ? { trophyDelta } : {}),
-        ...(highlights.length ? { highlights } : {}),
-      },
-    });
     counters();
     const rect = pouch.getBoundingClientRect();
     stage.classList.add('opening');
@@ -2666,9 +2748,32 @@ export async function bootApp(
   }, 60000);
 
   let marketTimer: ReturnType<typeof setInterval> | 0 = 0;
+  let marketRestockInFlight = false;
+  let marketClaimInFlight = false;
+
+  function syncMarketFromServer(): void {
+    if (!isAuthorityOnline() || marketRestockInFlight) return;
+    marketRestockInFlight = true;
+    void authorityTransport!
+      .restockMarket()
+      .then((res) => {
+        marketRestockInFlight = false;
+        save.market = res.market;
+        if (screen === 'market') renderMarket(res.market);
+        updateMarketDot();
+      })
+      .catch(() => {
+        marketRestockInFlight = false;
+      });
+  }
+
   function tickMarket(): void {
     const now = Date.now();
     const m = marketState(now);
+    if (isAuthorityOnline() && (m.slot !== '15m#' + shelfSlot(now) || m.offers.length !== 6)) {
+      syncMarketFromServer();
+      return;
+    }
     if (byId('marketGrid').dataset.slot !== m.slot) {
       renderMarket(m);
       return;
@@ -2737,19 +2842,45 @@ export async function bootApp(
     return offer;
   }
 
-  function claimGoldPack(button: HTMLButtonElement, state: MarketState): void {
-    if (goldTaken(state)) return;
+  async function claimGoldPack(button: HTMLButtonElement, state: MarketState): Promise<void> {
+    if (goldTaken(state) || marketClaimInFlight) return;
+    if (isAuthorityOnline()) {
+      marketClaimInFlight = true;
+      const origHtml = button.innerHTML;
+      button.disabled = true;
+      button.classList.add('is-loading');
+      button.textContent = '领取中…';
+      try {
+        const res = await authorityTransport!.claimMarket('gold');
+        save.packs[res.packKey] = res.packCount;
+        save.market = res.market;
+        save.freeUsed = res.freeUsed;
+        applyServerTrophyUnlocks(res.unlockedTrophies, res.level, res.chests, res.trophy, true);
+        sfx('claim');
+        const offer = animateMarketClaim(button, SHELF_TIER.gold);
+        button.classList.remove('is-loading');
+        button.innerHTML = origHtml;
+        byId('freeTimer').textContent = goldNeed(res.market) + '级可免费领取';
+        setTimeout(() => {
+          offer.classList.remove('claiming');
+          const locked = goldTaken(res.market);
+          offer.classList.toggle('locked', locked);
+          button.disabled = locked;
+        }, 520);
+        updateMarketDot();
+        counters();
+      } catch (err) {
+        button.classList.remove('is-loading');
+        button.innerHTML = origHtml;
+        button.disabled = goldTaken(marketState());
+        showRpcNotice(err instanceof GameClientError ? err.message : '领取失败，请重试');
+      } finally {
+        marketClaimInFlight = false;
+      }
+      return;
+    }
     state.goldClaimLevel = goldNeed(state);
     save.packs[MARKET_FREE] = (save.packs[MARKET_FREE] ?? 0) + 1;
-    commitSave({
-      type: 'market.claim',
-      payload: {
-        kind: 'gold',
-        packKey: MARKET_FREE,
-        packCount: save.packs[MARKET_FREE]!,
-        goldClaimLevel: state.goldClaimLevel,
-      },
-    });
     sfx('claim');
     trophyBump('market');
     const offer = animateMarketClaim(button, SHELF_TIER.gold);
@@ -2770,6 +2901,7 @@ export async function bootApp(
     sfx('nav');
     renderMarket();
     show('market');
+    if (isAuthorityOnline()) syncMarketFromServer();
     if (marketTimer) clearInterval(marketTimer);
     marketTimer = setInterval(() => {
       if (screen === 'market') tickMarket();
@@ -2778,29 +2910,51 @@ export async function bootApp(
   }
 
   byId('marketButton').addEventListener('click', showMarket);
-  byId('marketView').addEventListener('click', (event) => {
+  byId('marketView').addEventListener('click', async (event) => {
     const button = (event.target as Element | null)?.closest<HTMLButtonElement>(
       '[data-claim],[data-free],[data-base]',
     );
-    if (!button || button.disabled) return;
+    if (!button || button.disabled || marketClaimInFlight) return;
     const state = marketState();
     if ('free' in button.dataset) {
-      claimGoldPack(button, state);
+      void claimGoldPack(button, state);
       return;
     }
     if ('base' in button.dataset) {
       if (baseLeft(state)) return;
+      if (isAuthorityOnline()) {
+        marketClaimInFlight = true;
+        const origHtml = button.innerHTML;
+        button.disabled = true;
+        button.classList.add('is-loading');
+        button.textContent = '领取中…';
+        try {
+          const res = await authorityTransport!.claimMarket('base');
+          save.packs[res.packKey] = res.packCount;
+          save.market = res.market;
+          applyServerTrophyUnlocks(res.unlockedTrophies, res.level, res.chests, res.trophy, true);
+          sfx('claim');
+          const offer = animateMarketClaim(button, 0);
+          button.classList.remove('is-loading');
+          button.textContent = '已领取';
+          setTimeout(() => {
+            offer.classList.add('taken');
+            tickMarket();
+          }, 520);
+          updateMarketDot();
+          counters();
+        } catch (err) {
+          button.classList.remove('is-loading');
+          button.innerHTML = origHtml;
+          button.disabled = false;
+          showRpcNotice(err instanceof GameClientError ? err.message : '领取失败，请重试');
+        } finally {
+          marketClaimInFlight = false;
+        }
+        return;
+      }
       state.baseAt = Date.now();
       save.packs[BASE_GIFT] = (save.packs[BASE_GIFT] ?? 0) + BASE_GIFT_N;
-      commitSave({
-        type: 'market.claim',
-        payload: {
-          kind: 'base',
-          packKey: BASE_GIFT,
-          packCount: save.packs[BASE_GIFT]!,
-          baseAt: state.baseAt,
-        },
-      });
       sfx('claim');
       trophyBump('market');
       const offer = animateMarketClaim(button, 0);
@@ -2814,30 +2968,48 @@ export async function bootApp(
       return;
     }
     if (button.closest<HTMLElement>('#marketGrid')?.dataset.slot !== state.slot) {
-      renderMarket(state);
+      if (isAuthorityOnline()) syncMarketFromServer();
+      else renderMarket(state);
       return;
     }
     const i = Number(button.dataset.claim);
     const key = state.offers[i];
     if (!key || state.claimed.includes(i)) return;
+    if (isAuthorityOnline()) {
+      marketClaimInFlight = true;
+      const origText = button.textContent ?? '领取';
+      button.disabled = true;
+      button.classList.add('is-loading');
+      button.textContent = '领取中…';
+      try {
+        const res = await authorityTransport!.claimMarket('offer', i);
+        save.packs[res.packKey] = res.packCount;
+        save.market = res.market;
+        save.freeUsed = res.freeUsed;
+        applyServerTrophyUnlocks(res.unlockedTrophies, res.level, res.chests, res.trophy, true);
+        sfx('claim');
+        const offer = animateMarketClaim(button, SHELF_TIER[shelfOf(res.packKey)] ?? 0);
+        button.classList.remove('is-loading');
+        button.textContent = '已领取';
+        setTimeout(() => offer.classList.add('taken'), 520);
+        updateMarketDot();
+        counters();
+      } catch (err) {
+        button.classList.remove('is-loading');
+        button.textContent = origText;
+        button.disabled = false;
+        showRpcNotice(err instanceof GameClientError ? err.message : '领取失败，请重试');
+      } finally {
+        marketClaimInFlight = false;
+      }
+      return;
+    }
     state.claimed.push(i);
     const k = key.split(':')[0]!;
-    let freeUsedKind: string | undefined;
     if ((k === 'past' || k === 'namesake') && !save.freeUsed.includes(k)) {
       save.freeUsed.push(k);
-      freeUsedKind = k;
     }
     save.packs[key] = (save.packs[key] ?? 0) + 1;
-    commitSave({
-      type: 'market.claim',
-      payload: {
-        kind: 'offer',
-        packKey: key,
-        packCount: save.packs[key]!,
-        offerIndex: i,
-        ...(freeUsedKind ? { freeUsedKind } : {}),
-      },
-    });
     sfx('claim');
     trophyBump('market');
     const offer = animateMarketClaim(button, SHELF_TIER[shelfOf(key)] ?? 0);
@@ -2940,7 +3112,9 @@ export async function bootApp(
       const next = ownedPacks()[0] ?? 'base:1';
       if (next !== save.currentPack) {
         save.currentPack = next;
-        commitSave({ type: 'pack.select', payload: { currentPack: save.currentPack } });
+        if (isAuthorityOnline()) {
+          void authorityTransport!.selectPack(next).catch(() => undefined);
+        }
       }
     }
     if (pack3d.packKey !== save.currentPack) {
@@ -3030,14 +3204,20 @@ export async function bootApp(
         [...miniPack.items].find((m) => m.canvas === trayCanvas) || { phase: 0, roll: 0 };
       const trayRect = trayCanvas.getBoundingClientRect();
       save.currentPack = key;
-      const parked = pending ? parkPending() : null;
-      commitSave({
-        type: 'pack.select',
-        payload: {
-          currentPack: key,
-          ...(parked ? { parked: { key: parked.key, pending: clonePending(parked.pending) } } : {}),
-        },
-      });
+      if (isAuthorityOnline()) {
+        if (pending) parkPending();
+        void authorityTransport!
+          .selectPack(key)
+          .then((res) => {
+            save.currentPack = res.currentPack;
+            save.pending = res.pending;
+            save.parked = res.parked;
+            pending = savedPending();
+          })
+          .catch(() => undefined);
+      } else {
+        if (pending) parkPending();
+      }
       const reveal = () => {
         stage.classList.remove('swapping');
         trayCanvas.style.visibility = '';
@@ -3482,9 +3662,8 @@ export async function bootApp(
     const msgEl = document.getElementById('giftMessage');
     if (msgEl) msgEl.textContent = '正在领取…';
     const person = resolveTransferPerson(current.transfer);
-    const { level, chests } = simulateExpForTier(person.tier);
     try {
-      const res = await giftTransport.claimGift(current.transfer.code, { level, chests });
+      const res = await giftTransport.claimGift(current.transfer.code);
       giftClaimPreview = null;
       const key = res.transfer.cardKey;
       if (!save.keys.includes(key)) save.keys.push(key);
@@ -3496,8 +3675,24 @@ export async function bootApp(
       }
       const giftedArr = (save.gifted ??= []);
       if (!giftedArr.includes(key)) giftedArr.push(key);
-      save.trophy!.n.gifts = (save.trophy!.n.gifts ?? 0) + 1;
-      addCharge([person.tier]);
+      const beforeLv = levelShown.lv;
+      save.level = { lv: res.level.lv, charge: res.level.charge, tints: res.level.tints.slice() };
+      save.chests = res.chests;
+      applyLevel();
+      if (save.level.lv > beforeLv) levelFrom ??= beforeLv;
+      enqueueChargeVisual([person.tier]);
+      applyServerTrophyUnlocks(
+        res.unlockedTrophies,
+        res.level,
+        res.chests,
+        {
+          seen: save.trophy?.seen ?? {},
+          n: res.trophyN,
+          kinds: save.trophy?.kinds ?? [],
+          day: save.trophy?.day ?? '',
+        },
+        false,
+      );
       syncTrophyFromSave();
       counters();
       if (screen === 'binder') renderBinder();
@@ -3805,12 +4000,7 @@ export async function bootApp(
     label: (name ?? EXP_NAMES[tier]!) + ' exp+' + LEVEL_CHARGE[tier]!,
   });
 
-  function addCharge(tiers: number[]): void {
-    const beforeLv = levelShown.lv;
-    for (const tier of tiers) {
-      gainExp(tier);
-    }
-    if (save.level.lv > beforeLv) levelFrom ??= beforeLv;
+  function enqueueChargeVisual(tiers: number[]): void {
     const visualTiers =
       tiers.length > MAX_DISPLAY_CARDS
         ? tiers.slice().sort((a, b) => b - a).slice(0, MAX_DISPLAY_CARDS)
@@ -3818,6 +4008,51 @@ export async function bootApp(
     for (const tier of visualTiers) {
       chargeQueue.push(chargeItem(tier, 'pack'));
     }
+  }
+
+  function applyServerTrophyUnlocks(
+    unlocked: TrophyUnlockItemDTO[],
+    serverLevel: LevelDTO,
+    serverChests: number,
+    serverTrophy: TrophySnapshotDTO,
+    flushNow = true,
+  ): void {
+    save.trophy = {
+      seen: { ...serverTrophy.seen },
+      n: { ...serverTrophy.n },
+      kinds: serverTrophy.kinds.slice(),
+      day: serverTrophy.day,
+    };
+    const beforeLv = levelShown.lv;
+    save.level = { lv: serverLevel.lv, charge: serverLevel.charge, tints: serverLevel.tints.slice() };
+    save.chests = serverChests;
+    applyLevel();
+    if (save.level.lv > beforeLv) {
+      if (flushNow) trophyUpgradePending = true;
+      else levelFrom ??= beforeLv;
+    }
+    if (unlocked.length > 0) {
+      for (const u of unlocked) {
+        const track = TROPHY_TRACKS.find((t) => t.id === u.trackId);
+        if (!track) continue;
+        for (let step = u.prevSeen; step < u.reached; step++) {
+          const tier = stepGrade(track, step);
+          dockCharges.push(chargeItem(tier, 'dock', '奖杯'));
+        }
+        bannerQueue.push({ track, level: u.reached - 1 });
+      }
+      nextBanner();
+      if (flushNow) flushTrophyExp();
+    }
+  }
+
+  function addCharge(tiers: number[]): void {
+    const beforeLv = levelShown.lv;
+    for (const tier of tiers) {
+      gainExp(tier);
+    }
+    if (save.level.lv > beforeLv) levelFrom ??= beforeLv;
+    enqueueChargeVisual(tiers);
   }
 
   function levelUpFx(): void {
@@ -5039,7 +5274,7 @@ export async function bootApp(
     if (!chestFx.raf) chestFx.raf = requestAnimationFrame(chestLoop);
   }
 
-  function openChest(): void {
+  async function openChest(): Promise<void> {
     if (
       chestBusy ||
       chestShown() < 1 ||
@@ -5053,25 +5288,42 @@ export async function bootApp(
       return;
     }
     const count = chestShown();
-    const requestedAt = performance.now();
     setChestLock(true);
+    if (isAuthorityOnline()) {
+      levelChest.classList.add('is-loading');
+      try {
+        const res = await authorityTransport!.openChests(count);
+        levelChest.classList.remove('is-loading');
+        const requestedAt = performance.now();
+        chestUnlaunched = res.openedPacks.length;
+        save.chests = res.chests;
+        save.packs = { ...res.packs };
+        save.currentPack = res.currentPack;
+        for (const key of res.openedPacks) {
+          chestIncoming[key] = (chestIncoming[key] ?? 0) + 1;
+          chestFx.queue.push({ key, earliest: requestedAt });
+        }
+        renderChest();
+        if (pack3d.packKey !== save.currentPack || !save.packs[save.currentPack]) syncCurrentPack();
+        else renderPile();
+        chestSchedule();
+      } catch (err) {
+        levelChest.classList.remove('is-loading');
+        setChestLock(false);
+        renderChest();
+        showRpcNotice(err instanceof GameClientError ? err.message : '开启宝箱失败，请重试');
+      }
+      return;
+    }
+    const requestedAt = performance.now();
     chestUnlaunched = count;
-    const updatedPacks: Record<string, number> = {};
     for (let i = 0; i < count; i++) {
       const key = chestPack();
       save.chests--;
       save.packs[key] = (save.packs[key] ?? 0) + 1;
-      updatedPacks[key] = save.packs[key]!;
       chestIncoming[key] = (chestIncoming[key] ?? 0) + 1;
       chestFx.queue.push({ key, earliest: requestedAt });
     }
-    commitSave({
-      type: 'chest.open',
-      payload: {
-        chests: save.chests,
-        updatedPacks,
-      },
-    });
     try {
       renderChest();
       if (pack3d.packKey !== save.currentPack || !save.packs[save.currentPack]) syncCurrentPack();
@@ -5082,7 +5334,9 @@ export async function bootApp(
       cancelChestFlights();
     }
   }
-  levelChest.addEventListener('click', openChest);
+  levelChest.addEventListener('click', () => {
+    void openChest();
+  });
 
   /* ---------- trophies ---------- */
   let trophyReady = false;
@@ -5121,13 +5375,15 @@ export async function bootApp(
   function checkTrophies(quiet = false): TrophyState[] | null {
     if (!trophyReady) return null;
     const states = trophyStates();
+    if (isAuthorityOnline()) {
+      if (screen === 'trophy') renderTrophies(states);
+      return states;
+    }
     let changed = false;
-    const seenDelta: Record<string, number> = {};
     for (const s of states) {
       const seen = save.trophy!.seen[s.track.id] ?? 0;
       if (s.reached > seen) {
         save.trophy!.seen[s.track.id] = s.reached;
-        seenDelta[s.track.id] = s.reached;
         changed = true;
         if (!quiet) {
           for (let step = seen; step < s.reached; step++) {
@@ -5142,14 +5398,6 @@ export async function bootApp(
       }
     }
     if (changed) {
-      commitSave({
-        type: 'trophy.unlock',
-        payload: {
-          seenDelta,
-          level: cloneLevel(),
-          chests: save.chests,
-        },
-      });
       nextBanner();
       flushTrophyExp();
     }
@@ -5159,9 +5407,20 @@ export async function bootApp(
 
   function trophyBump(field: string): void {
     if (!trophyReady) return;
+    if (isAuthorityOnline()) {
+      if (field !== 'shares') return;
+      void authorityTransport!
+        .bumpTrophy('shares')
+        .then((res) => {
+          applyServerTrophyUnlocks(res.unlockedTrophies, res.level, res.chests, res.trophy, true);
+          counters();
+          if (screen === 'trophy') renderTrophies();
+        })
+        .catch(() => undefined);
+      return;
+    }
     const value = tn(field) + 1;
     save.trophy!.n[field] = value;
-    commitSave({ type: 'trophy.bump', payload: { field, value } });
     checkTrophies();
   }
 
@@ -5189,6 +5448,16 @@ export async function bootApp(
     sfx('nav');
     show('trophy');
     renderTrophies(checkTrophies() ?? trophyStates());
+    if (isAuthorityOnline()) {
+      void authorityTransport!
+        .unlockTrophies()
+        .then((res) => {
+          applyServerTrophyUnlocks(res.unlockedTrophies, res.level, res.chests, res.trophy, true);
+          counters();
+          if (screen === 'trophy') renderTrophies();
+        })
+        .catch(() => undefined);
+    }
   }
   byId('trophyButton').addEventListener('click', showTrophies);
 
@@ -5683,6 +5952,9 @@ export async function bootApp(
     serializeSave,
     setOnlineSyncHandler,
     setOnlineMutationHandler,
+    attachAuthorityTransport: (t) => {
+      authorityTransport = t;
+    },
     attachSocialTransport: (t) => social.attachTransport(t),
     attachPvpTransport: (t) => {
       pvp.attachTransport(t);

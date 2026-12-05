@@ -2218,3 +2218,86 @@ body.batch-mode #frame>main::-webkit-scrollbar-thumb{background:rgba(34,27,37,.2
   border-color: #2f8f5b;
   background: #eefaf3;
 }
+
+/* ---------- Server Authority RPC Loading States ---------- */
+.pack-rpc-loading {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 20px;
+  border-radius: 999px;
+  background: rgba(28, 22, 16, 0.84);
+  color: #f7f1e5;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+.pack-rpc-loading[hidden] {
+  display: none;
+}
+
+.rpc-spin {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-top-color: #ffd37d;
+  animation: rpcSpin 0.72s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes rpcSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.offer .claim.is-loading {
+  opacity: 0.72;
+  cursor: wait;
+}
+
+.level-chest.is-loading {
+  animation: chestPulse 0.7s ease-in-out infinite alternate;
+  cursor: wait;
+}
+
+@keyframes chestPulse {
+  from {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+  to {
+    transform: scale(1.07);
+    filter: brightness(1.18);
+  }
+}
+
+.rpc-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 84px;
+  transform: translateX(-50%);
+  z-index: 65;
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: rgba(34, 24, 20, 0.9);
+  color: #ffe2dc;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+}
+
+.rpc-toast[hidden] {
+  display: none;
+}

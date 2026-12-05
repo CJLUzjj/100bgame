@@ -8,15 +8,15 @@ import {
   S2T,
   S2T_NAME,
   S2T_PHRASES,
-} from '../data/nameData';
+} from '../data/nameData.js';
 import {
   CHINESE_NAME_PARTS,
   CHINESE_SURNAMES,
   NAME_ADDITIONS,
   PROFILES,
-} from '../data/worldData';
-import { HISTORICAL_ROWS } from './historicalBase';
-import { pick, randomFor, tokens } from './rng';
+} from '../data/worldData.js';
+import { HISTORICAL_ROWS } from './historicalBase.js';
+import { pick, randomFor, tokens } from './rng.js';
 
 const combineNames = (first: string, last: string, join = ''): string[] =>
   tokens(first).flatMap((a) =>

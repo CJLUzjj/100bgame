@@ -10,15 +10,15 @@ import type {
   RankSourceDef,
   RarityInfo,
   TalentTag,
-} from '../types';
+} from '../types.js';
 import {
   EXTRA_TRAITS,
   HISTORICAL_EDITORIAL_TALENTS,
   SKILLS,
   TRAITS,
-} from '../data/editorialTalents';
-import { FAMOUS_MERIT_BY_NAME } from '../data/historicalData';
-import { ATTRIBUTE_QUANTILES, N_SCORE_X, SCORE_HISTOGRAM } from '../data/reservesData';
+} from '../data/editorialTalents.js';
+import { FAMOUS_MERIT_BY_NAME } from '../data/historicalData.js';
+import { ATTRIBUTE_QUANTILES, N_SCORE_X, SCORE_HISTOGRAM } from '../data/reservesData.js';
 import {
   BIRTH_ANCHORS,
   BIRTH_GEOGRAPHY_ACCEPT,
@@ -35,7 +35,7 @@ import {
   TIMELINE_BY_COUNTRY,
   TIMELINE_BY_PLACE,
   type EpochRow,
-} from '../data/worldData';
+} from '../data/worldData.js';
 import {
   DRAW_WEIGHT,
   HISTORICAL_FAME_ORDER,
@@ -43,8 +43,8 @@ import {
   HISTORICAL_ROWS,
   historicalById,
   retiredHistoricalIds,
-} from './historicalBase';
-import { NAME_LATIN, profileName } from './names';
+} from './historicalBase.js';
+import { NAME_LATIN, profileName } from './names.js';
 import {
   CHIANG_ID,
   CHIANG_ROLES,
@@ -59,8 +59,8 @@ import {
   TOTAL_BIG,
   weighted,
   WU_ZETIAN_ROLES,
-} from './rng';
-import { historicalProfile, wishFor } from './wishes';
+} from './rng.js';
+import { historicalProfile, wishFor } from './wishes.js';
 
 export { HISTORICAL_ROWS, historicalById, retiredHistoricalIds, DRAW_WEIGHT };
 

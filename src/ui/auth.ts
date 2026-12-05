@@ -259,7 +259,7 @@ export function bootAuth(loader: GameLoaderController): void {
     }
   }
 
-  /** 版本冲突 / 增量失败 / 断线重连 / 新账号初始化时触发合并全量同步，重新对齐双端状态与 rev */
+  /** 版本冲突 / 断线重连 / 新账号初始化时向服务端拉取最新权威存档，对齐双端状态与 rev */
   function triggerFullResync(): void {
     if (!bridge || bridge.getPlayMode() !== 'online') return;
     if (client.state !== 'open' || !client.player) {
@@ -273,12 +273,23 @@ export function bootAuth(loader: GameLoaderController): void {
     resyncInFlight = true;
     resyncQueued = false;
     clearSyncTimer();
-    const latest = bridge.serializeSave();
+    const currentSnapshot = bridge.serializeSave();
+    const initSettings =
+      client.player.saveData === null
+        ? {
+            guideSeen: Boolean(currentSnapshot.guideSeen),
+            sound: currentSnapshot.sound !== false,
+          }
+        : undefined;
     void client
-      .syncSave(latest)
-      .then((serverRev) => {
+      .pullAuthoritySave(initSettings)
+      .then((serverPlayer) => {
         resyncInFlight = false;
-        expectedRev = serverRev;
+        expectedRev = serverPlayer.rev;
+        if (bridge && bridge.getPlayMode() === 'online') {
+          bridge.switchToOnlineSave(serverPlayer.saveData);
+          bridge.onSaveReloaded();
+        }
         if (resyncQueued) {
           resyncQueued = false;
           triggerFullResync();
@@ -341,6 +352,37 @@ export function bootAuth(loader: GameLoaderController): void {
       syncHandlerBound = true;
       readyBridge.setOnlineSyncHandler(scheduleOnlineSync);
       readyBridge.setOnlineMutationHandler(dispatchOnlineMutation);
+      const runAuthorityCall = async <T extends { rev: number }>(
+        fn: (baseRev: number) => Promise<T>,
+      ): Promise<T> => {
+        const baseRev = expectedRev;
+        try {
+          const res = await fn(baseRev);
+          expectedRev = Math.max(expectedRev, res.rev);
+          return res;
+        } catch (err) {
+          if (err instanceof GameClientError && err.code === 'VERSION_CONFLICT') {
+            triggerFullResync();
+          }
+          throw err;
+        }
+      };
+      readyBridge.attachAuthorityTransport({
+        isOnline: () => readyBridge.getPlayMode() === 'online' && client.state === 'open' && !!client.player,
+        pullSave: async (initSettings) => {
+          const p = await client.pullAuthoritySave(initSettings);
+          expectedRev = p.rev;
+          return p;
+        },
+        preparePack: (packKey, name) => runAuthorityCall((baseRev) => client.preparePack(packKey, name, baseRev)),
+        openPack: (packKey, count, name) => runAuthorityCall((baseRev) => client.openPack(packKey, count, name, baseRev)),
+        selectPack: (currentPack) => runAuthorityCall((baseRev) => client.selectPack(currentPack, baseRev)),
+        openChests: (count) => runAuthorityCall((baseRev) => client.openChests(count, baseRev)),
+        restockMarket: () => runAuthorityCall((baseRev) => client.restockMarket(baseRev)),
+        claimMarket: (kind, offerIndex) => runAuthorityCall((baseRev) => client.claimMarket(kind, offerIndex, baseRev)),
+        unlockTrophies: () => runAuthorityCall((baseRev) => client.unlockTrophies(baseRev)),
+        bumpTrophy: (field) => runAuthorityCall((baseRev) => client.bumpTrophy(field, baseRev)),
+      });
       readyBridge.attachSocialTransport({
         isOnline: () => readyBridge.getPlayMode() === 'online' && client.state === 'open' && !!client.player,
         getMe: () =>
@@ -376,19 +418,13 @@ export function bootAuth(loader: GameLoaderController): void {
         isOnline: () => readyBridge.getPlayMode() === 'online' && client.state === 'open' && !!client.player,
         openLoginGate: () => showGate('login'),
         sendGift: async (key) => {
-          if (hasUnsyncedChanges || syncTimer !== null) {
-            clearSyncTimer();
-            const syncedRev = await client.syncSave(readyBridge.serializeSave());
-            expectedRev = syncedRev;
-            hasUnsyncedChanges = false;
-          }
           const res = await client.sendGift(key);
           expectedRev = Math.max(expectedRev, res.rev);
           return res;
         },
         lookupGift: (code) => client.lookupGift(code),
-        claimGift: async (code, extra) => {
-          const res = await client.claimGift(code, extra);
+        claimGift: async (code) => {
+          const res = await client.claimGift(code);
           expectedRev = Math.max(expectedRev, res.rev);
           return res;
         },
@@ -412,15 +448,9 @@ export function bootAuth(loader: GameLoaderController): void {
 
   if (bridge) bindBridge(bridge);
 
-  // 页面卸载/关闭/切后台时：仅在仍有未确认的增量或离线脏变更时投递一次兜底全量帧
+  // 页面卸载/关闭/切后台时清理待发定时器（权威操作已即时上行服务端，不再上传全量覆盖）
   const flushBeforeOffline = (): void => {
-    if (!bridge || bridge.getPlayMode() !== 'online') return;
-    const needFlush = hasUnsyncedChanges || inFlightMutations > 0 || resyncInFlight || syncTimer !== null;
     clearSyncTimer();
-    if (needFlush && client.state === 'open' && client.player) {
-      client.flushSaveImmediate(bridge.serializeSave());
-      hasUnsyncedChanges = false;
-    }
   };
   window.addEventListener('pagehide', flushBeforeOffline);
   window.addEventListener('beforeunload', flushBeforeOffline);
@@ -893,17 +923,15 @@ export function bootAuth(loader: GameLoaderController): void {
     }
   }
 
-  /** 主动退出登录：将当前最新存档提交给服务端持久化到 MongoDB，然后返回登录界面 */
+  /** 主动退出登录：通知服务端持久化存档并退出，然后返回登录界面 */
   async function logoutOnline(): Promise<void> {
     if (busy) return;
     setBusy(true);
     stopReconnect();
     clearSyncTimer();
-    const finalSnapshot =
-      bridge && bridge.getPlayMode() === 'online' ? bridge.serializeSave() : undefined;
     try {
       if (client.state === 'open' && client.player) {
-        await client.logout(finalSnapshot);
+        await client.logout();
       }
     } catch {
       /* 若网络已断开，服务端也已在断线回调中保存最近一次同步的存档 */

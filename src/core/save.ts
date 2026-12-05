@@ -1073,21 +1073,10 @@ export function restock(market: MarketState): void {
 export function marketState(now = Date.now()): MarketState {
   const slot = slotKey(now);
   const m = (save.market ??= { slot: '', offers: [], claimed: [], goldClaimLevel: 0, baseAt: 0 });
-  if (m.slot !== slot || m.offers.length !== 6) {
+  if (playMode === 'offline' && (m.slot !== slot || m.offers.length !== 6)) {
     m.slot = slot;
     restock(m);
-    commitSave({
-      type: 'market.restock',
-      payload: {
-        market: {
-          slot: m.slot,
-          offers: m.offers.slice(),
-          claimed: m.claimed.slice(),
-          goldClaimLevel: m.goldClaimLevel,
-          baseAt: m.baseAt,
-        },
-      },
-    });
+    scheduleOfflineSave();
   }
   return m;
 }
