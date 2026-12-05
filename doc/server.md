@@ -4,7 +4,8 @@
 
 > 当前架构：
 > - **单机模式**：与纯前端版本完全一致，读写浏览器本地 `localStorage`；
-> - **在线模式**：注册时由 MongoDB `counters` 集合原子生成持久化自增 `uid`，服务器以 `uid` 唯一索引玩家；登录/恢复会话时从 MongoDB `players` 集合读档，下线（断线 / 登出 / 顶号 / 关服）时自动将最新进度写回 MongoDB。
+> - **在线模式（P0/P1 服务端权威）**：注册时由 MongoDB `counters` 集合原子生成持久化自增 `uid`，登录/恢复会话时从 MongoDB `players` 集合读档；**抽卡、开包、保底、宝箱、市场刷新/领取、奖杯解锁、礼物赠送/领取以及 PvP 防守阵容校验与 Cost 重算均由服务端权威执行**，禁止客户端全量 `saveData` 覆盖；下线（断线 / 登出 / 顶号 / 关服）时自动将最新进度写回 MongoDB。
+> - **GM 运维后台**：内置 `8864` 端口 HTTP 管理后台，支持登录公告配置、按用户名/角色名查询 UID 以及指定玩家下榜。
 
 ---
 
@@ -12,26 +13,38 @@
 
 ```text
 server/
-├── index.ts                  # 入口：连接 MongoDB、创建 HTTP + WebSocket 服务、注册路由、心跳与优雅关闭
+├── hotEntry.ts               # 可热更新业务层入口（路由表、handlers、stores、GM 服务挂载）
+├── index.ts                  # 入口：连接 MongoDB、创建 HTTP + WebSocket 服务、热更接口、心跳与优雅关闭
 ├── config.json               # 服务端默认配置文件（MongoDB IP/端口、库名、监听端口、心跳、限流等）
 ├── config.ts                 # 配置加载器（优先级：环境变量 > server/config.json > 内置默认值）
 ├── logger.ts                 # 带作用域前缀的简易日志器（由 logLevel / LOG_LEVEL 控制）
 ├── protocol.ts               # Client <-> Server 消息协议（类型定义 + 客户端消息解析），前后端共享
 ├── session.ts                # Session（一连接一会话）与 SessionManager（在线会话表 + uid 单点登录绑定）
-├── router.ts                 # 消息路由：按 type 分发、鉴权（requireAuth）、统一异常处理
+├── router.ts                 # 消息路由：按 type 分发、鉴权（requireAuth）、版本号校验（checkRev）、统一异常处理
 ├── db/
 │   └── mongo.ts              # MongoDB 连接管理、索引初始化与 counters 自增 uid 生成器
+├── game/
+│   └── authority.ts          # 服务端权威核心引擎（复用 src/core/*：抽卡、开包、保底、宝箱、市场、奖杯、Cost）
+├── gm/
+│   ├── gmStore.ts            # GM 数据仓库（登录公告读写、按名查 UID、竞技场/爬塔下榜）
+│   └── gmServer.ts           # 8864 端口 GM HTTP 管理后台（密码鉴权 + 单页控制台）
 ├── handlers/
 │   ├── session.ts            # session.ping 心跳
-│   ├── auth.ts               # auth.register / auth.login / auth.resume / auth.logout
-│   └── player.ts             # player.sync 在线存档内存同步与基础对象校验
+│   ├── auth.ts               # auth.register / auth.login / auth.resume / auth.logout（下发登录公告）
+│   ├── player.ts             # player.sync（只读拉取/初始化）、pack.*、chest.open、market.*、trophy.*、偏好增量
+│   ├── gift.ts               # gift.send / gift.lookup / gift.claim / gift.list
+│   ├── pvp.ts                # pvp.state / pvp.defense.save / pvp.match / pvp.opponent / pvp.report / tower.leaderboard
+│   └── social.ts             # social.* 好友与展柜查询
 ├── account/
 │   ├── accountStore.ts       # 基于 MongoDB `accounts` 集合的账号仓库
 │   ├── accountService.ts     # 账号业务：输入校验、注册、登录、resumeToken 签发/恢复/吊销
 │   └── password.ts           # scrypt 密码哈希、常数时间校验与防时延枚举
 ├── player/
-│   ├── player.ts             # Player 运行时对象（uid、name、saveData、dirty、updatedAt）
+│   ├── player.ts             # Player 运行时对象（uid、name、saveData、rev、dirty、updatedAt）
 │   └── playerStore.ts        # 在线玩家索引表（uid -> Player）与 MongoDB `players` 读档/串行写盘
+├── gift/                     # 卡片赠送暂存与 1 小时超时退回调度
+├── pvp/                      # 异步 PvP 竞技场档案、榜单与战报存储
+├── social/                   # 好友关系与全服 UR 欧皇播报存储
 ├── scripts/
 │   └── smokeTest.ts          # 端到端冒烟测试
 └── tsconfig.json             # 服务器独立 TS 配置（NodeNext 模块，输出 dist-server/）
@@ -127,8 +140,18 @@ stateDiagram-v2
 | `auth.register` | `{ username, password, playerName? }` | 否 | 注册新账号、分配自增 `uid` 并初始化 `Player`；`playerName` 缺省为用户名 |
 | `auth.login` | `{ username, password }` | 否 | 登录已有账号并按 `uid` 从 MongoDB 读取云端存档 |
 | `auth.resume` | `{ token }` | 否 | 使用 `resumeToken` 免密恢复登录（消费旧凭证并轮换签发新凭证） |
-| `auth.logout` | `{ saveData? }` | 是 | 可附带最新存档，落盘 MongoDB、吊销当前凭证并解绑 `Player`（保留连接） |
-| `player.sync` | `{ saveData }` | 是 | 在线期间同步最新存档到服务器会话内存（下线/登出/顶号/关服时落盘） |
+| `auth.logout` | `{}` | 是 | 服务端将当前权威存档落盘 MongoDB、吊销当前凭证并解绑 `Player`（不接受客户端全量覆盖） |
+| `player.sync` | `{ initSettings? }` | 是 | 拉取服务端最新权威存档（新号自动服务端初始化，断线对齐返回 `player.sync.ok`） |
+| `pack.prepare` | `{ packKey, name? }` | 是 | 服务端生成/恢复待开卡包，返回 `pack.prepare.ok` |
+| `pack.open` | `{ packKey, count?, name? }` | 是 | 服务端权威抽卡、扣包、保底、经验宝箱、奖杯与全服 UR 播报，返回 `pack.open.ok` |
+| `pack.select` | `{ currentPack }` | 是 | 切换当前卡包（自动暂存旧 `pending`），返回 `pack.select.ok` |
+| `chest.open` | `{ count? }` | 是 | 服务端扣减宝箱并随机发放卡包，返回 `chest.open.ok` |
+| `market.restock` | `{}` | 是 | 按服务器时间刷新 15 分钟市场货架，返回 `market.restock.ok` |
+| `market.claim` | `{ kind, offerIndex? }` | 是 | 校验等级/冷却/槽位后发放市场卡包并递增 `market` 计数，返回 `market.claim.ok` |
+| `trophy.unlock` / `trophy.bump` | `{}` / `{ field: 'shares' }` | 是 | 服务端结算奖杯解锁与白名单计数递增 |
+| `gift.send` / `gift.lookup` / `gift.claim` / `gift.list` | 礼物码/卡片键 | 是 | 服务端原子暂存、预览、抢占领取（服务端结算经验宝箱）与记录查询 |
+| `pvp.defense.save` | `{ defenseLineup }` | 是 | 服务端校验持卡并重算 `totalCost` 后更新竞技场防守阵 |
+| `card.favorite` / `settings.*` / `pvp.save` | 偏好字段 | 是 | 轻量偏好增量同步（携带 `baseRev` 校验，返回 `player.synced`） |
 
 ### Server → Client
 
@@ -137,7 +160,7 @@ stateDiagram-v2
 | `session.welcome` | `{ sessionId, serverTime }` | 连接建立后立即推送 |
 | `session.pong` | `{ clientTime, serverTime }` | 心跳响应 |
 | `session.kicked` | `{ reason }` | 同 `uid` 在其他连接登录，旧连接被顶下线 |
-| `auth.ok` | `{ sessionId, uid, username, player: { uid, name, saveData }, resumeToken }` | 注册 / 登录 / 恢复成功，附带云端存档与新签发的免密凭证 |
+| `auth.ok` | `{ sessionId, uid, username, player, resumeToken, announcement? }` | 注册 / 登录 / 恢复成功，附带云端存档、新凭证及当前生效的登录公告 |
 | `auth.loggedOut` | `{ sessionId }` | 登出成功（已完成下线存档） |
 | `player.synced` | `{ updatedAt }` | 存档已更新至服务器内存 |
 | `error` | `{ code, message }` | 统一错误 |
@@ -276,5 +299,25 @@ npm run server:smoke      # 端到端冒烟测试（需 MongoDB 与服务器均�
 **当前已完成与后续演进方向：**
 - ✅ 阶段一：WebSocket 会话框架、账号安全体系（`scrypt`、限流、单点登录顶号、`resumeToken` 轮换）。
 - ✅ 阶段二：MongoDB 持久化、自增 `uid`、云端存档（登录读档 / 在线同步 / 下线落盘）与前端登录/重连/双模式接入。
-- 🔜 **持久化可靠性增强**：增加在线玩家定时脏数据落盘（定期检查 `dirty` 写库），降低进程异常崩溃（如 `SIGKILL`）丢失在线进度的风险；完善 `saveData` 的深度 Schema 与嵌套键校验。
-- 🔜 **核心玩法服务端权威化**：将抽卡、开包、保底与市场刷新等核心逻辑迁入服务端执行（复用 `src/core/` 中可无头运行的算法模块），客户端仅负责输入交互与程序化渲染，支持防作弊与排行榜/社交拓展。
+- ✅ 阶段三（P0/P1 服务端权威化）：
+  - 禁用 `player.sync` / `auth.logout` 全量存档覆盖，封堵 `gift.claim` 等级/宝箱与 `pvp.defense.save` 持卡/Cost 注入；
+  - 抽取并复用 `src/core/` 无头核心逻辑至 `server/game/authority.ts`，完成 `pack.*`、`chest.open`、`market.*`、`trophy.*` 服务端权威化；
+  - 前端 `src/ui/auth.ts` 引入统一 `rev` 串行队列（`enqueueRevOp`）与 `VERSION_CONFLICT` 自动拉取重试机制，消除并发版本号冲突；
+  - 前端 `src/ui/app.ts` 实现**不可撤回撕包与并发 RPC**：刚撕开即发送 `pack.open` 请求，动画结束前已回包则无缝出卡，未回包则展示 `.pack-rpc-loading` 旋转指示器等待回包。
+- ✅ 阶段四（运维与 GM 后台）：登录公告弹窗、指定玩家排行榜下榜与 `8864` 端口 GM 管理后台。
+- 🔜 **后续演进方向（P2）**：异步 PvP 战斗（`pvp.report`）改为服务端按种子模拟重放结算；增加定时脏数据落盘。
+
+---
+
+## 八、全服公告与 GM 管理后台（`8864` 端口）
+
+1. **全服登录公告**：
+   - 公告配置持久化于 MongoDB `gm_config` 集合（`_id: 'announcement'`）。
+   - 玩家每次通过 `auth.login` / `auth.register` / `auth.resume` 主动进入游戏时，服务端在 `auth.ok` 中下发当前启用的公告，前端在主界面弹出公告窗（后台静默断线重连不重复弹窗）。
+2. **GM Web 管理后台（`server/gm/gmServer.ts`）**：
+   - 通过 `hotEntry.ts` 中的 `globalThis` 单例挂载 HTTP 服务，监听 **`0.0.0.0:8864`**（支持进程内热更新无缝替换请求处理器）。
+   - 使用密码登录（环境变量 `GM_PASSWORD`，默认 `zjjammjjp`，`timingSafeEqual` 校验 + `HttpOnly` Cookie 会话）。
+   - 提供功能：
+     - **公告配置**：开启/关闭公告、编辑标题与多行正文并即时生效；
+     - **按名查 UID**：支持按账号名或游戏角色名模糊查询玩家 UID 与当前榜单状态；
+     - **玩家下榜工具**：按 UID 清除指定玩家的**竞技场排行榜**（删除 `arena_profiles` 并重置存档 PvP 分数/防守阵）及**时空之塔排行榜**（清零在线内存及数据库中的 `tower.bestFloor` / `totalWins` / `bossesDefeated`）。

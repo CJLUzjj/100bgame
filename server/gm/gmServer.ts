@@ -230,6 +230,19 @@ const GM_HTML = `<!doctype html>
     </div>
 
     <div class="card">
+      <h2>按用户名 / 角色名查询 UID</h2>
+      <div class="row">
+        <label for="searchName">输入账号名或游戏角色名（支持模糊匹配）</label>
+        <div class="inline">
+          <input id="searchName" type="text" maxlength="64" placeholder="例如：SecQA_A 或 我是张晓文" style="max-width:300px">
+          <button id="searchBtn" class="secondary" type="button">搜索 UID</button>
+        </div>
+      </div>
+      <div id="searchMsg" class="msg"></div>
+      <div id="searchResults" class="stat-box hidden"></div>
+    </div>
+
+    <div class="card">
       <h2>玩家排行榜下榜工具</h2>
       <div class="row">
         <label for="targetUid">目标玩家 UID</label>
@@ -332,6 +345,48 @@ $('annForm').addEventListener('submit', async (e) => {
   } catch (err) {
     setMsg($('annMsg'), err.message || '保存失败', 'err');
   }
+});
+async function doSearch() {
+  const q = $('searchName').value.trim();
+  if (!q) {
+    setMsg($('searchMsg'), '请输入要查询的用户名或角色名', 'err');
+    return;
+  }
+  setMsg($('searchMsg'), '查询中…');
+  const box = $('searchResults');
+  try {
+    const data = await api('/api/player/search?q=' + encodeURIComponent(q));
+    const list = data.results || [];
+    if (!list.length) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      setMsg($('searchMsg'), '未找到匹配的玩家', 'err');
+      return;
+    }
+    setMsg($('searchMsg'), '找到 ' + list.length + ' 条结果（点击“填入”可直接选入下榜工具）', 'ok');
+    box.classList.remove('hidden');
+    box.innerHTML = list.map((item) => {
+      const accText = item.username ? (' / 账号: ' + item.username) : '';
+      const arenaText = item.arenaRating !== null ? (' · 竞技场 ' + item.arenaRating) : '';
+      const towerText = item.towerBestFloor > 0 ? (' · 爬塔 ' + item.towerBestFloor + '层') : '';
+      const onText = item.online ? ' <span style="color:#38c172">[在线]</span>' : '';
+      return '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #222c3d">' +
+        '<div><b>UID ' + item.uid + '</b> · ' + item.name + accText + onText + '<span style="color:#93a1b5">' + arenaText + towerText + '</span></div>' +
+        '<button type="button" class="secondary" style="padding:5px 10px;font-size:12px" data-pick-uid="' + item.uid + '">填入</button>' +
+        '</div>';
+    }).join('');
+  } catch (err) {
+    box.classList.add('hidden');
+    setMsg($('searchMsg'), err.message || '查询失败', 'err');
+  }
+}
+$('searchBtn').addEventListener('click', doSearch);
+$('searchName').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doSearch(); } });
+$('searchResults').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-pick-uid]');
+  if (!btn) return;
+  $('targetUid').value = btn.getAttribute('data-pick-uid');
+  $('inspectBtn').click();
 });
 $('inspectBtn').addEventListener('click', async () => {
   const uid = Number($('targetUid').value);
@@ -459,6 +514,17 @@ function buildRequestHandler(gm: GmStore): RequestHandler {
         content: typeof body.content === 'string' ? body.content : '',
       });
       sendJson(res, 200, saved);
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/player/search') {
+      const q = (url.searchParams.get('q') ?? '').trim();
+      if (!q) {
+        sendJson(res, 400, { error: '请输入查询关键词' });
+        return;
+      }
+      const results = await gm.searchPlayersByName(q);
+      sendJson(res, 200, { results });
       return;
     }
 

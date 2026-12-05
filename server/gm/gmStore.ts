@@ -98,6 +98,112 @@ export class GmStore {
     return dto;
   }
 
+  async searchPlayersByName(keyword: string): Promise<
+    Array<{
+      uid: number;
+      name: string;
+      username: string;
+      online: boolean;
+      arenaRating: number | null;
+      towerBestFloor: number;
+    }>
+  > {
+    const clean = keyword.trim().slice(0, 64);
+    if (!clean) return [];
+    const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(escaped, 'i');
+
+    const [matchedAccounts, matchedPlayers] = await Promise.all([
+      this.db.accounts
+        .find(
+          { $or: [{ username: regex }, { usernameLower: regex }, { playerName: regex }] },
+          { projection: { _id: 0, uid: 1, username: 1, playerName: 1 } },
+        )
+        .limit(20)
+        .toArray(),
+      this.db.players
+        .find(
+          { name: regex },
+          { projection: { _id: 0, uid: 1, name: 1, 'saveData.tower.bestFloor': 1 } },
+        )
+        .limit(20)
+        .toArray(),
+    ]);
+
+    const uidSet = new Set<number>();
+    const accountByUid = new Map<number, { username: string; playerName: string }>();
+    for (const a of matchedAccounts) {
+      uidSet.add(a.uid);
+      accountByUid.set(a.uid, { username: a.username, playerName: a.playerName });
+    }
+    const playerByUid = new Map<number, { name: string; bestFloor: number }>();
+    for (const p of matchedPlayers) {
+      uidSet.add(p.uid);
+      const tw = (p.saveData?.tower ?? null) as Record<string, unknown> | null;
+      const bf =
+        tw && typeof tw.bestFloor === 'number' && Number.isSafeInteger(tw.bestFloor) ? tw.bestFloor : 0;
+      playerByUid.set(p.uid, { name: p.name, bestFloor: bf });
+    }
+
+    const uids = [...uidSet].slice(0, 20);
+    if (!uids.length) return [];
+
+    const [extraPlayers, extraAccounts, arenas] = await Promise.all([
+      this.db.players
+        .find(
+          { uid: { $in: uids } },
+          { projection: { _id: 0, uid: 1, name: 1, 'saveData.tower.bestFloor': 1 } },
+        )
+        .toArray(),
+      this.db.accounts
+        .find(
+          { uid: { $in: uids } },
+          { projection: { _id: 0, uid: 1, username: 1, playerName: 1 } },
+        )
+        .toArray(),
+      this.db.arenaProfiles
+        .find({ uid: { $in: uids } }, { projection: { _id: 0, uid: 1, rating: 1 } })
+        .toArray(),
+    ]);
+
+    for (const p of extraPlayers) {
+      if (!playerByUid.has(p.uid)) {
+        const tw = (p.saveData?.tower ?? null) as Record<string, unknown> | null;
+        const bf =
+          tw && typeof tw.bestFloor === 'number' && Number.isSafeInteger(tw.bestFloor) ? tw.bestFloor : 0;
+        playerByUid.set(p.uid, { name: p.name, bestFloor: bf });
+      }
+    }
+    for (const a of extraAccounts) {
+      if (!accountByUid.has(a.uid)) {
+        accountByUid.set(a.uid, { username: a.username, playerName: a.playerName });
+      }
+    }
+    const arenaByUid = new Map<number, number>();
+    for (const ar of arenas) {
+      arenaByUid.set(ar.uid, ar.rating);
+    }
+
+    return uids.map((uid) => {
+      const online = this.players.getOnlineByUid(uid);
+      const pl = playerByUid.get(uid);
+      const ac = accountByUid.get(uid);
+      const onlineTw = (online?.saveData?.tower ?? null) as Record<string, unknown> | null;
+      const onlineBf =
+        onlineTw && typeof onlineTw.bestFloor === 'number' && Number.isSafeInteger(onlineTw.bestFloor)
+          ? onlineTw.bestFloor
+          : null;
+      return {
+        uid,
+        name: online?.name ?? pl?.name ?? ac?.playerName ?? `旅人 #${uid}`,
+        username: ac?.username ?? '',
+        online: Boolean(online),
+        arenaRating: arenaByUid.get(uid) ?? null,
+        towerBestFloor: onlineBf ?? pl?.bestFloor ?? 0,
+      };
+    });
+  }
+
   async inspectPlayerRankings(uid: number): Promise<GmPlayerRankSummary | null> {
     const online = this.players.getOnlineByUid(uid);
     const dbPlayer = online ? null : await this.db.players.findOne({ uid });
