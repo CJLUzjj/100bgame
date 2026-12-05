@@ -2349,11 +2349,23 @@ export async function bootApp(
     binderPage = 0;
     renderBinder();
   });
-  talentSearchInput.addEventListener('input', renderTalentSuggestions);
+  let talentComposing = false;
+  talentSearchInput.addEventListener('compositionstart', () => {
+    talentComposing = true;
+  });
+  talentSearchInput.addEventListener('compositionend', () => {
+    talentComposing = false;
+    renderTalentSuggestions();
+  });
+  talentSearchInput.addEventListener('input', (event) => {
+    if (talentComposing || (event as InputEvent).isComposing) return;
+    renderTalentSuggestions();
+  });
   talentSearchInput.addEventListener('focus', () => {
     if (talentSearchInput.value.trim()) renderTalentSuggestions();
   });
   talentSearchInput.addEventListener('keydown', (event) => {
+    if (talentComposing || event.isComposing || event.keyCode === 229) return;
     if (talentSuggest.hidden || !talentSuggestItems.length) {
       if (event.key === 'Escape') closeTalentSuggest();
       return;

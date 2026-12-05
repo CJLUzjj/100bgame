@@ -204,7 +204,8 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
     if (noticeTimer) clearTimeout(noticeTimer);
     noticeTimer = setTimeout(() => {
       noticeMsg = '';
-      if (isVisible()) render();
+      noticeTimer = 0;
+      if (isVisible()) container.querySelector('.social-notice:not(.error)')?.remove();
     }, 2800);
   }
 
@@ -269,7 +270,14 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
         MAX_RECENT_BROADCASTS,
       );
       data = { ...data, recentBroadcasts: next };
-      if (isVisible() && showcaseUid === null) render();
+      if (isVisible() && showcaseUid === null) {
+        const broadcastBody = container.querySelector<HTMLElement>('#socialBroadcastBody');
+        if (broadcastBody) {
+          broadcastBody.innerHTML = renderBroadcastsHtml(next);
+        } else {
+          render();
+        }
+      }
     }
   }
 
@@ -479,7 +487,16 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
       if (copyTimer) clearTimeout(copyTimer);
       copyTimer = setTimeout(() => {
         copiedUid = false;
-        if (isVisible()) render();
+        copyTimer = 0;
+        if (isVisible()) {
+          const copyBtn = container.querySelector<HTMLButtonElement>('[data-social-action="copy-uid"]');
+          if (copyBtn) {
+            copyBtn.textContent = t('复制UID');
+          } else {
+            const searchInput = container.querySelector<HTMLInputElement>('.social-search-input');
+            if (!searchInput || document.activeElement !== searchInput) render();
+          }
+        }
       }, 1800);
       render();
     } catch {
@@ -567,6 +584,23 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
         }
       }
     }
+  }
+
+  function renderBroadcastsHtml(broadcasts: WorldBroadcastPayload[]): string {
+    return broadcasts.length
+      ? `<div class="social-broadcast-list">` +
+          broadcasts
+            .map(
+              (b, idx) =>
+                `<button type="button" class="social-broadcast-row" data-broadcast-idx="${idx}">` +
+                `<span class="rarity UR">UR</span>` +
+                `<span class="sbr-main"><b>${esc(b.playerName)}</b> ${esc(t('抽中了'))} <strong>${esc(b.cardName)}</strong></span>` +
+                `<span class="sbr-right"><em>${b.score}</em><time>${esc(formatAgo(b.at))}</time></span>` +
+                `</button>`,
+            )
+            .join('') +
+          `</div>`
+      : `<p class="social-empty-inline">${esc(t('暂无全服 UR 播报，等你来打破沉寂'))}</p>`;
   }
 
   function renderMainView(): void {
@@ -661,20 +695,7 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
         `</div>`
       : `<p class="social-empty-inline">${esc(t('还没有好友，试试通过 UID 或下方推荐添加吧'))}</p>`;
 
-    const broadcastsHtml = broadcasts.length
-      ? `<div class="social-broadcast-list">` +
-        broadcasts
-          .map(
-            (b, idx) =>
-              `<button type="button" class="social-broadcast-row" data-broadcast-idx="${idx}">` +
-              `<span class="rarity UR">UR</span>` +
-              `<span class="sbr-main"><b>${esc(b.playerName)}</b> ${esc(t('抽中了'))} <strong>${esc(b.cardName)}</strong></span>` +
-              `<span class="sbr-right"><em>${b.score}</em><time>${esc(formatAgo(b.at))}</time></span>` +
-              `</button>`,
-          )
-          .join('') +
-        `</div>`
-      : `<p class="social-empty-inline">${esc(t('暂无全服 UR 播报，等你来打破沉寂'))}</p>`;
+    const broadcastsHtml = renderBroadcastsHtml(broadcasts);
 
     container.innerHTML =
       `<div class="social-head">` +
@@ -716,7 +737,7 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
       `</div>` +
       `<div class="social-card">` +
       `<div class="social-sec-head"><h3>${esc(t('全服欧皇播报'))}</h3></div>` +
-      broadcastsHtml +
+      `<div id="socialBroadcastBody">${broadcastsHtml}</div>` +
       `</div>`;
   }
 
@@ -730,6 +751,15 @@ export function createSocialController(deps: SocialControllerDeps): SocialContro
   }
 
   /* ---------- DOM Event Delegation ---------- */
+  container.addEventListener('input', (event) => {
+    const input = (event.target as Element | null)?.closest<HTMLInputElement>(
+      '[data-social-search] .social-search-input',
+    );
+    if (input) {
+      searchQuery = input.value;
+    }
+  });
+
   container.addEventListener('submit', (event) => {
     const form = (event.target as Element | null)?.closest<HTMLFormElement>('[data-social-search]');
     if (!form) return;
