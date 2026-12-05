@@ -4,7 +4,7 @@ import { createLogger } from '../logger.js';
 import type { Player } from '../player/player.js';
 import type { PlayerStore } from '../player/playerStore.js';
 import { loadPerson } from '../../src/core/generator.js';
-import { applyExpForTiers, checkAndUnlockTrophies, ensureChests, ensureLevel, ensureTrophy } from '../game/authority.js';
+import { applyExpForTiers, checkAndUnlockTrophies, ensureChests, ensureCodex, ensureLevel, ensureTrophy } from '../game/authority.js';
 import type { GiftTransferDTO, LevelDTO, TrophyUnlockItemDTO } from '../protocol.js';
 import type { SessionManager } from '../session.js';
 
@@ -264,8 +264,9 @@ export class GiftStore {
       return { ok: false, code: 'INTERNAL_ERROR', message: 'failed to allocate unique gift code' };
     }
 
-    // 暂存表落库成功后，原子扣除原持有者卡片并立即刷盘（防止崩溃导致双份）
+    // 暂存表落库成功后，原子扣除原持有者背包卡片并立即刷盘（图鉴 codex 及心愿/前世元数据保留）
     player.mutateSave((s) => {
+      ensureCodex(s);
       const kArr = ensureArray<string>(s, 'keys');
       const kIdx = kArr.indexOf(cardKey);
       if (kIdx >= 0) kArr.splice(kIdx, 1);
@@ -277,12 +278,6 @@ export class GiftStore {
       const gArr = ensureArray<string>(s, 'gifted');
       const gIdx = gArr.indexOf(cardKey);
       if (gIdx >= 0) gArr.splice(gIdx, 1);
-
-      const wMap = ensureMap<number>(s, 'cardWishes');
-      delete wMap[cardKey];
-
-      const pMap = ensureMap<string>(s, 'pastLives');
-      delete pMap[cardKey];
 
       const tn = ensureTrophyN(s);
       tn.shares = (typeof tn.shares === 'number' && Number.isFinite(tn.shares) ? tn.shares : 0) + 1;
@@ -426,8 +421,10 @@ export class GiftStore {
     let unlockedTrophies: TrophyUnlockItemDTO[] = [];
 
     player.mutateSave((s) => {
+      const codex = ensureCodex(s);
       const kArr = ensureArray<string>(s, 'keys');
       if (!kArr.includes(claimed.cardKey)) kArr.push(claimed.cardKey);
+      if (!codex.includes(claimed.cardKey)) codex.push(claimed.cardKey);
 
       const gArr = ensureArray<string>(s, 'gifted');
       if (!gArr.includes(claimed.cardKey)) gArr.push(claimed.cardKey);

@@ -99,6 +99,25 @@ function ensureMap<T>(save: Record<string, unknown>, field: string): Record<stri
   return map;
 }
 
+export function ensureCodex(save: Record<string, unknown>): string[] {
+  const keys = Array.isArray(save.keys) ? (save.keys as unknown[]) : [];
+  const cur = save.codex;
+  if (!Array.isArray(cur)) {
+    const seeded = [...new Set(keys.filter((k): k is string => typeof k === 'string' && validKey(k)))];
+    save.codex = seeded;
+    return seeded;
+  }
+  const codex = cur as string[];
+  const known = new Set(codex);
+  for (const k of keys) {
+    if (typeof k === 'string' && validKey(k) && !known.has(k)) {
+      known.add(k);
+      codex.push(k);
+    }
+  }
+  return codex;
+}
+
 export function ensureLevel(save: Record<string, unknown>): LevelDTO {
   const raw = save.level;
   if (isPlainObject(raw)) {
@@ -297,7 +316,7 @@ const attrTrack = (id: string, i: number, steps: [number, number][]): TrophyTrac
 
 const TROPHY_TRACK_DEFS: TrophyTrackDef[] = [
   { id: 'open', steps: [[50, TW], [300, TB], [1000, TP], [2500, TO], [3600, TX]], value: ({ save }) => (typeof save.draws === 'number' ? save.draws : 0) },
-  { id: 'cards', steps: [[50, TW], [300, TB], [1000, TP], [2500, TO], [3600, TX]], value: ({ save }) => (Array.isArray(save.keys) ? save.keys.length : 0) },
+  { id: 'cards', steps: [[50, TW], [300, TB], [1000, TP], [2500, TO], [3600, TX]], value: ({ save }) => ensureCodex(save).length },
   { id: 'level', steps: [[10, TW], [30, TB], [80, TP], [110, TO], [160, TX]], value: ({ level }) => level.lv },
   { id: 'r', steps: [[10, TW], [100, TB], [300, TP], [800, TO], [1200, TX]], value: ({ stats }) => stats.tiers[1]! },
   { id: 'sr', steps: [[1, TW], [20, TB], [80, TP], [250, TO], [350, TX]], value: ({ stats }) => stats.tiers[2]! },
@@ -346,7 +365,7 @@ const TROPHY_TRACK_DEFS: TrophyTrackDef[] = [
 ];
 
 export function checkAndUnlockTrophies(save: Record<string, unknown>): TrophyUnlockItemDTO[] {
-  const keys = Array.isArray(save.keys) ? (save.keys as string[]) : [];
+  const keys = ensureCodex(save);
   const stats = {
     tiers: [0, 0, 0, 0, 0],
     attr: [0, 0, 0, 0, 0, 0],
@@ -788,9 +807,11 @@ function collectCardInSave(
   defaultWishId?: number,
 ): { key: string; wishDelta: number | null } {
   const key = personKey(who);
+  const codex = ensureCodex(save);
   const keys = ensureArray<string>(save, 'keys');
-  if (!keys.includes(key) && validKey(key)) {
-    keys.push(key);
+  if (validKey(key)) {
+    if (!keys.includes(key)) keys.push(key);
+    if (!codex.includes(key)) codex.push(key);
   }
   const wishHistory = ensureArray<number>(save, 'wishHistory');
   save.wishHistory = rememberWish(wishHistory, who.wishId);

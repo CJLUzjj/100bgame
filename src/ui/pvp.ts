@@ -1508,7 +1508,7 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
               : ''
           }
         </div>`
-      : `<div class="pvp-inspector is-empty">已选中 <b>${selectedSlot < 2 ? `前排 ${selectedSlot + 1}` : `后排 ${selectedSlot - 1}`}</b>，点击下方图鉴卡片即可上阵</div>`;
+      : `<div class="pvp-inspector is-empty">已选中 <b>${selectedSlot < 2 ? `前排 ${selectedSlot + 1}` : `后排 ${selectedSlot - 1}`}</b>，点击下方背包卡片即可上阵</div>`;
 
     const allCards = getFilteredPickerCards();
     const pageSize = 12;

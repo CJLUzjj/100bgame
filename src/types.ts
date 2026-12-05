@@ -282,6 +282,7 @@ export interface PvpSaveState {
 
 export interface SaveData {
   keys: string[];
+  codex: string[];
   favorites: string[];
   wishHistory: number[];
   cardWishes: Record<string, number>;
@@ -492,5 +493,14 @@ export interface I18nPack {
   post?: (text: string) => string;
 }
 
-export type ScreenId = 'home' | 'result' | 'binder' | 'market' | 'trophy' | 'social' | 'arena' | 'tower';
+export type ScreenId =
+  | 'home'
+  | 'result'
+  | 'bag'
+  | 'binder'
+  | 'market'
+  | 'trophy'
+  | 'social'
+  | 'arena'
+  | 'tower';
 export type ScreenName = ScreenId;

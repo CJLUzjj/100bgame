@@ -18,6 +18,29 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v);
 }
 
+function readCodexKeys(s: Record<string, unknown>): string[] {
+  const rawCodex = Array.isArray(s.codex) ? (s.codex as unknown[]) : [];
+  const rawKeys = Array.isArray(s.keys) ? (s.keys as unknown[]) : [];
+  if (!rawCodex.length) {
+    return rawKeys.filter((k): k is string => typeof k === 'string' && k.length > 0);
+  }
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const k of rawCodex) {
+    if (typeof k === 'string' && k.length > 0 && !seen.has(k)) {
+      seen.add(k);
+      out.push(k);
+    }
+  }
+  for (const k of rawKeys) {
+    if (typeof k === 'string' && k.length > 0 && !seen.has(k)) {
+      seen.add(k);
+      out.push(k);
+    }
+  }
+  return out;
+}
+
 function summarizeSave(
   uid: number,
   name: string,
@@ -32,7 +55,7 @@ function summarizeSave(
       ? levelObj.lv
       : 1;
   const draws = typeof s.draws === 'number' && Number.isSafeInteger(s.draws) && s.draws >= 0 ? s.draws : 0;
-  const totalCards = Array.isArray(s.keys) ? s.keys.length : 0;
+  const totalCards = readCodexKeys(s).length;
   const favoriteCount = Array.isArray(s.favorites) ? s.favorites.length : 0;
   let trophyCount = 0;
   if (isPlainObject(s.trophy) && isPlainObject(s.trophy.seen)) {
@@ -164,7 +187,7 @@ export class SocialStore {
 
     const profile = summarizeSave(uid, name, saveData, updatedAt, isOnline);
     const s = isPlainObject(saveData) ? saveData : {};
-    const allKeys = Array.isArray(s.keys) ? (s.keys as string[]) : [];
+    const allKeys = readCodexKeys(s);
     const favKeys = Array.isArray(s.favorites) ? (s.favorites as string[]) : [];
     const cardWishes = isPlainObject(s.cardWishes) ? s.cardWishes : {};
     const nameOverrides = isPlainObject(s.nameOverrides) ? s.nameOverrides : {};

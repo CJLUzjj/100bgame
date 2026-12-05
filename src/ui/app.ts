@@ -236,6 +236,7 @@ export async function bootApp(
   const views: Record<ScreenName, HTMLElement> = {
     home: byId('homeView'),
     result: byId('resultView'),
+    bag: byId('binderView'),
     binder: byId('binderView'),
     market: byId('marketView'),
     trophy: byId('trophyView'),
@@ -291,6 +292,7 @@ export async function bootApp(
 
   type ResultSource =
     | 'home'
+    | 'bag'
     | 'binder'
     | 'gift'
     | 'social'
@@ -316,12 +318,31 @@ export async function bootApp(
     tagRanks: Map<number, { rank: number; tier: number }>;
   }
 
-  let binderFilter = false;
-  let binderTier: number | null = null;
-  let binderSort: BinderSortKey | null = null;
-  let binderTalents: number[] = [];
-  let binderTalentSort: number | null = null;
-  let binderPage = 0;
+  type CollectionMode = 'bag' | 'binder';
+  interface CollectionFilterState {
+    filter: boolean;
+    tier: number | null;
+    sort: BinderSortKey | null;
+    talents: number[];
+    talentSort: number | null;
+    query: string;
+    page: number;
+  }
+  const freshCollectionFilter = (): CollectionFilterState => ({
+    filter: false,
+    tier: null,
+    sort: null,
+    talents: [],
+    talentSort: null,
+    query: '',
+    page: 0,
+  });
+  let collectionMode: CollectionMode = 'bag';
+  const collectionStates: Record<CollectionMode, CollectionFilterState> = {
+    bag: freshCollectionFilter(),
+    binder: freshCollectionFilter(),
+  };
+  const colState = (): CollectionFilterState => collectionStates[collectionMode];
   let returnFocus: Element | null = null;
   const BINDER_PAGE = 20;
 
@@ -379,13 +400,19 @@ export async function bootApp(
   }
 
   function binderScopedKeys(): string[] {
-    const favored = binderFilter ? new Set(save.favorites) : null;
-    let keys = favored ? save.keys.filter((key) => favored.has(key)) : save.keys;
-    if (binderTier !== null) keys = keys.filter((key) => keyTier(key) === binderTier);
-    if (binderTalents.length) {
+    const st = colState();
+    let keys: string[];
+    if (collectionMode === 'binder') {
+      keys = save.codex;
+    } else {
+      const favored = st.filter ? new Set(save.favorites) : null;
+      keys = favored ? save.keys.filter((key) => favored.has(key)) : save.keys;
+    }
+    if (st.tier !== null) keys = keys.filter((key) => keyTier(key) === st.tier);
+    if (st.talents.length) {
       keys = keys.filter((key) => {
         const tags = keyStats(key).tagRanks;
-        return binderTalents.every((idx) => tags.has(idx));
+        return st.talents.every((idx) => tags.has(idx));
       });
     }
     return keys;
@@ -430,7 +457,7 @@ export async function bootApp(
         counts.set(idx, (counts.get(idx) ?? 0) + 1);
       }
     }
-    const selected = new Set(binderTalents);
+    const selected = new Set(colState().talents);
     const matches: { idx: number; score: number; count: number }[] = [];
     for (let i = 0; i < ABILITIES.length; i++) {
       if (selected.has(i)) continue;
@@ -469,10 +496,12 @@ export async function bootApp(
 
   function selectBinderTalent(idx: number): void {
     if (!ABILITIES[idx]) return;
-    if (!binderTalents.includes(idx)) binderTalents.push(idx);
-    binderTalentSort = idx;
-    binderSort = null;
-    binderPage = 0;
+    const st = colState();
+    if (!st.talents.includes(idx)) st.talents.push(idx);
+    st.talentSort = idx;
+    st.sort = null;
+    st.page = 0;
+    st.query = '';
     talentSearchInput.value = '';
     closeTalentSuggest();
     sfx('tick');
@@ -480,25 +509,27 @@ export async function bootApp(
   }
 
   function removeBinderTalent(idx: number): void {
-    binderTalents = binderTalents.filter((t) => t !== idx);
-    if (binderTalentSort === idx) {
-      binderTalentSort = binderTalents.length ? binderTalents[binderTalents.length - 1]! : null;
+    const st = colState();
+    st.talents = st.talents.filter((t) => t !== idx);
+    if (st.talentSort === idx) {
+      st.talentSort = st.talents.length ? st.talents[st.talents.length - 1]! : null;
     }
-    binderPage = 0;
+    st.page = 0;
     sfx('tick');
     renderBinder();
   }
 
   function renderTalentChips(): void {
-    talentChips.hidden = binderTalents.length === 0;
-    if (!binderTalents.length) {
+    const st = colState();
+    talentChips.hidden = st.talents.length === 0;
+    if (!st.talents.length) {
       talentChips.replaceChildren();
       return;
     }
-    talentChips.innerHTML = binderTalents
+    talentChips.innerHTML = st.talents
       .map((idx) => {
         const name = safe(ABILITIES[idx]!.name);
-        const sorting = binderTalentSort === idx && binderSort === null;
+        const sorting = st.talentSort === idx && st.sort === null;
         return `<span class="talent-chip${sorting ? ' sorting' : ''}"><button type="button" class="talent-chip-label" data-talent-sort="${idx}" aria-pressed="${sorting}">${name}</button><button type="button" class="talent-chip-remove" data-talent-remove="${idx}" aria-label="移除天赋 ${name}">×</button></span>`;
       })
       .join('');
@@ -597,8 +628,9 @@ export async function bootApp(
   const dockMoreButton = byId<HTMLButtonElement>('dockMoreButton');
   const dockMoreDot = byId('dockMoreDot');
   const socialBadge = byId('socialBadge');
-  const tabIds: Record<'home' | 'binder' | 'trophy' | 'market' | 'social' | 'arena' | 'tower', string> = {
+  const tabIds: Record<'home' | 'bag' | 'binder' | 'trophy' | 'market' | 'social' | 'arena' | 'tower', string> = {
     home: 'homeButton',
+    bag: 'bagButton',
     binder: 'binderButton',
     trophy: 'trophyButton',
     market: 'marketButton',
@@ -606,9 +638,10 @@ export async function bootApp(
     arena: 'arenaButton',
     tower: 'towerButton',
   };
-  const drawerTabs = new Set<ScreenName>(['trophy', 'social', 'arena', 'tower']);
+  const drawerTabs = new Set<ScreenName>(['binder', 'trophy', 'social', 'arena', 'tower']);
   const tabScroll: Record<string, number> = {
     home: 0,
+    bag: 0,
     binder: 0,
     trophy: 0,
     market: 0,
@@ -691,8 +724,9 @@ export async function bootApp(
     }
     screen = target;
     document.body.dataset.screen = target;
+    const activeView = views[target];
     for (const key of Object.keys(views) as ScreenName[]) {
-      views[key].hidden = key !== target;
+      views[key].hidden = views[key] !== activeView;
     }
     updateSharedDock(target);
     if (target !== previous) {
@@ -897,24 +931,32 @@ export async function bootApp(
     const baseCanvas = portraitBox.querySelector('canvas')!;
     portrait(baseCanvas, p);
     byId('resultBackLabel').textContent =
-      source === 'binder'
-        ? '返回图鉴'
-        : source === 'social'
-          ? '返回展柜'
-          : source === 'arena'
-            ? '返回编队'
-            : source === 'tower'
-              ? '返回爬塔'
-              : source === 'batch-detail'
-              ? '返回结果'
-              : source === 'gift' || source === 'broadcast'
-                ? '返回'
-                : '返回开包';
+      source === 'bag'
+        ? '返回背包'
+        : source === 'binder'
+          ? '返回图鉴'
+          : source === 'social'
+            ? '返回展柜'
+            : source === 'arena'
+              ? '返回编队'
+              : source === 'tower'
+                ? '返回爬塔'
+                : source === 'batch-detail'
+                  ? '返回结果'
+                  : source === 'gift' || source === 'broadcast'
+                    ? '返回'
+                    : '返回开包';
     updateAgain(source);
-    ctaRow.hidden = source === 'binder' || source === 'gift' || source === 'batch-detail' || readOnly;
-    byId('shareRow').hidden = source !== 'binder' || isNamesakeCard(personKey(p));
-    byId('favoriteButton').hidden = readOnly;
-    if (!readOnly) favoriteState();
+    ctaRow.hidden =
+      source === 'bag' ||
+      source === 'binder' ||
+      source === 'gift' ||
+      source === 'batch-detail' ||
+      readOnly;
+    byId('shareRow').hidden = source !== 'bag' || isNamesakeCard(personKey(p));
+    const hideFavorite = readOnly || source === 'binder';
+    byId('favoriteButton').hidden = hideFavorite;
+    if (!hideFavorite) favoriteState();
     counters();
     show('result');
     fitCardText();
@@ -1462,11 +1504,16 @@ export async function bootApp(
       }
 
       const ownedSet = new Set(save.keys);
+      const codexSet = new Set(save.codex);
       const allOpened: PersonSnapshot[] = [];
       for (const item of res.openedCards) {
         if (!ownedSet.has(item.key)) {
           ownedSet.add(item.key);
           save.keys.push(item.key);
+        }
+        if (!codexSet.has(item.key)) {
+          codexSet.add(item.key);
+          save.codex.push(item.key);
         }
         let p = applyWish(loadPerson(item.key), item.wishId);
         if (res.nameOverridesDelta?.[item.key]) {
@@ -1630,76 +1677,103 @@ export async function bootApp(
   }
 
   function updateBinderCount(): void {
-    byId('binderCount').textContent = `已收录 ${number(save.keys.length)} 张卡 · ${number(save.favorites.length)} 张已收藏`;
+    if (collectionMode === 'binder') {
+      byId('binderCount').textContent = `已收录 ${number(save.codex.length)} 张卡`;
+    } else {
+      byId('binderCount').textContent = `已拥有 ${number(save.keys.length)} 张卡 · ${number(save.favorites.length)} 张已收藏`;
+    }
   }
 
   function renderBinder(): void {
+    const isCodex = collectionMode === 'binder';
+    const st = colState();
+    views.binder.classList.toggle('is-codex', isCodex);
+    byId('binderTitle').textContent = isCodex ? '图鉴' : '背包';
+    byId('binderTabs').hidden = isCodex;
     const list = byId('binderList');
-    const favored = new Set(save.favorites);
+    const favored = isCodex ? null : new Set(save.favorites);
     const keys = binderScopedKeys();
-    tierFilter.classList.toggle('active', binderTier !== null);
+    tierFilter.classList.toggle('active', st.tier !== null);
     tierFilter.querySelectorAll<HTMLButtonElement>('button').forEach((button) =>
-      button.setAttribute('aria-pressed', String(Number(button.dataset.tier) === binderTier)),
+      button.setAttribute('aria-pressed', String(Number(button.dataset.tier) === st.tier)),
     );
-    statFilter.classList.toggle('active', binderSort !== null);
+    statFilter.classList.toggle('active', st.sort !== null);
     statFilter.querySelectorAll<HTMLButtonElement>('button').forEach((button) =>
-      button.setAttribute('aria-pressed', String(button.dataset.sort === binderSort)),
+      button.setAttribute('aria-pressed', String(button.dataset.sort === st.sort)),
     );
     renderTalentChips();
-    byId('allTab').setAttribute('aria-pressed', String(!binderFilter));
-    byId('favoritesTab').setAttribute('aria-pressed', String(binderFilter));
+    if (!isCodex) {
+      byId('allTab').setAttribute('aria-pressed', String(!st.filter));
+      byId('favoritesTab').setAttribute('aria-pressed', String(st.filter));
+    }
     updateBinderCount();
     const pages = Math.max(1, Math.ceil(keys.length / BINDER_PAGE));
-    binderPage = Math.min(binderPage, pages - 1);
+    st.page = Math.min(st.page, pages - 1);
     const pager = byId('binderPager');
     pager.hidden = pages <= 1;
-    pager.innerHTML = `<button type="button" data-page="-1" aria-label="上一页" ${binderPage ? '' : 'disabled'}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><span><b>${binderPage + 1}</b> / ${pages}</span><button type="button" data-page="1" aria-label="下一页" ${binderPage < pages - 1 ? '' : 'disabled'}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`;
+    pager.innerHTML = `<button type="button" data-page="-1" aria-label="上一页" ${st.page ? '' : 'disabled'}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><span><b>${st.page + 1}</b> / ${pages}</span><button type="button" data-page="1" aria-label="下一页" ${st.page < pages - 1 ? '' : 'disabled'}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`;
     if (keys.length === 0) {
-      list.innerHTML = `<p class="empty">${binderFilter ? '暂无收藏' : '暂无卡片'}</p>`;
+      list.innerHTML = `<p class="empty">${!isCodex && st.filter ? '暂无收藏' : '暂无卡片'}</p>`;
       return;
     }
     let pageKeys: string[];
-    if (binderSort !== null) {
-      const sort = binderSort;
+    if (st.sort !== null) {
+      const sort = st.sort;
       const sorted = keys.slice().reverse().sort((a, b) => compareBinderKeys(a, b, sort));
-      const start = binderPage * BINDER_PAGE;
+      const start = st.page * BINDER_PAGE;
       pageKeys = sorted.slice(start, start + BINDER_PAGE);
-    } else if (binderTalentSort !== null) {
-      const talentIdx = binderTalentSort;
+    } else if (st.talentSort !== null) {
+      const talentIdx = st.talentSort;
       const sorted = keys.slice().reverse().sort((a, b) => compareBinderByTalent(a, b, talentIdx));
-      const start = binderPage * BINDER_PAGE;
+      const start = st.page * BINDER_PAGE;
       pageKeys = sorted.slice(start, start + BINDER_PAGE);
     } else {
-      const end = keys.length - binderPage * BINDER_PAGE;
+      const end = keys.length - st.page * BINDER_PAGE;
       pageKeys = keys.slice(Math.max(0, end - BINDER_PAGE), end).reverse();
     }
     const people = pageKeys.map(loadCollectedPerson);
     list.innerHTML = people
       .map((p, i) => {
         const key = personKey(p);
-        const active = favored.has(key);
-        const label = active ? '取消收藏' : '收藏档案';
         const sortText =
-          binderSort !== null
-            ? formatBinderSortValue(p, binderSort)
-            : binderTalentSort !== null
-              ? formatBinderTalentValue(p, binderTalentSort)
+          st.sort !== null
+            ? formatBinderSortValue(p, st.sort)
+            : st.talentSort !== null
+              ? formatBinderTalentValue(p, st.talentSort)
               : '';
         const sortTag = sortText ? `<b class="binder-stat-val">${safe(sortText)}</b> · ` : '';
-        return `<article class="binder-card rarity-frame ${RARITIES[p.tier]!.key}" style="--i:${Math.min(i, 12)}">
+        const favBtn = favored
+          ? (() => {
+              const active = favored.has(key);
+              const label = active ? '取消收藏' : '收藏档案';
+              return `<button type="button" class="binder-favorite favorite" data-favorite="${key}" aria-pressed="${active}" aria-label="${label}" title="${label}">${icon('heart')}</button>`;
+            })()
+          : '';
+        return `<article class="binder-card${isCodex ? ' is-codex' : ''} rarity-frame ${RARITIES[p.tier]!.key}" style="--i:${Math.min(i, 12)}">
       <button type="button" class="binder-open" data-person="${key}">
         <span class="thumb"><canvas width="336" height="176" aria-hidden="true"></canvas></span>
         <span class="binder-meta"><strong>${safe(nameOf(p))}</strong><small>${sortTag}${safe(p.place)} · ${Math.floor(p.age / 12) || p.age}${p.age >= 12 ? '岁' : '个月'}</small></span>
       </button>
       <div class="portrait-meta binder-portrait-meta">${serial(p)}${cardGrade(p, key)}</div>
-      <button type="button" class="binder-favorite favorite" data-favorite="${key}" aria-pressed="${active}" aria-label="${label}" title="${label}">${icon('heart')}</button>
+      ${favBtn}
     </article>`;
       })
       .join('');
     list.querySelectorAll('canvas').forEach((canvas, i) => portrait(canvas, people[i]!));
   }
 
+  function showBag(): void {
+    collectionMode = 'bag';
+    talentSearchInput.value = colState().query;
+    closeTalentSuggest();
+    renderBinder();
+    show('bag');
+  }
+
   function showBinder(): void {
+    collectionMode = 'binder';
+    talentSearchInput.value = colState().query;
+    closeTalentSuggest();
     renderBinder();
     show('binder');
   }
@@ -2407,7 +2481,9 @@ export async function bootApp(
 
   byId('resultBack').addEventListener('click', () => {
     sfx('nav');
-    if (resultSource === 'binder') {
+    if (resultSource === 'bag') {
+      showBag();
+    } else if (resultSource === 'binder') {
       showBinder();
     } else if (resultSource === 'social') {
       show('social');
@@ -2420,7 +2496,8 @@ export async function bootApp(
       tower.reopen();
     } else if (resultSource === 'broadcast') {
       const target = broadcastReturnScreen;
-      if (target === 'binder') showBinder();
+      if (target === 'bag') showBag();
+      else if (target === 'binder') showBinder();
       else if (target === 'social') {
         show('social');
         social.reopen();
@@ -2451,9 +2528,18 @@ export async function bootApp(
     sfx('nav');
     prepareNext();
   });
-  byId('binderButton').addEventListener('click', () => {
+  byId('bagButton').addEventListener('click', () => {
     setDockOpen(false);
-    if (opening || chestBusy || screen === 'binder') return;
+    if (opening || chestBusy || screen === 'bag') return;
+    sfx('nav');
+    showBag();
+  });
+  byId('binderButton').addEventListener('click', () => {
+    if (opening || chestBusy) return;
+    if (screen === 'binder') {
+      setDockOpen(false);
+      return;
+    }
     sfx('nav');
     showBinder();
   });
@@ -2461,15 +2547,19 @@ export async function bootApp(
   byId('towerButton').addEventListener('click', showTower);
   byId('socialButton').addEventListener('click', showSocial);
   byId('allTab').addEventListener('click', () => {
+    if (collectionMode === 'binder') return;
     sfx('tick');
-    binderFilter = false;
-    binderPage = 0;
+    const st = colState();
+    st.filter = false;
+    st.page = 0;
     renderBinder();
   });
   byId('favoritesTab').addEventListener('click', () => {
+    if (collectionMode === 'binder') return;
     sfx('tick');
-    binderFilter = true;
-    binderPage = 0;
+    const st = colState();
+    st.filter = true;
+    st.page = 0;
     renderBinder();
   });
   tierFilter.addEventListener('click', (event) => {
@@ -2477,8 +2567,9 @@ export async function bootApp(
     if (!button) return;
     const tier = Number(button.dataset.tier);
     sfx('tick');
-    binderTier = binderTier === tier ? null : tier;
-    binderPage = 0;
+    const st = colState();
+    st.tier = st.tier === tier ? null : tier;
+    st.page = 0;
     renderBinder();
   });
   statFilter.addEventListener('click', (event) => {
@@ -2486,13 +2577,14 @@ export async function bootApp(
     if (!button) return;
     const sort = button.dataset.sort as BinderSortKey;
     sfx('tick');
-    if (binderSort === sort) {
-      binderSort = null;
+    const st = colState();
+    if (st.sort === sort) {
+      st.sort = null;
     } else {
-      binderSort = sort;
-      binderTalentSort = null;
+      st.sort = sort;
+      st.talentSort = null;
     }
-    binderPage = 0;
+    st.page = 0;
     renderBinder();
   });
   let talentComposing = false;
@@ -2501,9 +2593,11 @@ export async function bootApp(
   });
   talentSearchInput.addEventListener('compositionend', () => {
     talentComposing = false;
+    colState().query = talentSearchInput.value;
     renderTalentSuggestions();
   });
   talentSearchInput.addEventListener('input', (event) => {
+    colState().query = talentSearchInput.value;
     if (talentComposing || (event as InputEvent).isComposing) return;
     renderTalentSuggestions();
   });
@@ -2557,13 +2651,14 @@ export async function bootApp(
     if (sortBtn) {
       const idx = Number(sortBtn.dataset.talentSort);
       sfx('tick');
-      if (binderTalentSort === idx && binderSort === null) {
-        binderTalentSort = null;
+      const st = colState();
+      if (st.talentSort === idx && st.sort === null) {
+        st.talentSort = null;
       } else {
-        binderTalentSort = idx;
-        binderSort = null;
+        st.talentSort = idx;
+        st.sort = null;
       }
-      binderPage = 0;
+      st.page = 0;
       renderBinder();
     }
   });
@@ -2571,17 +2666,18 @@ export async function bootApp(
     const b = (event.target as Element | null)?.closest<HTMLButtonElement>('[data-page]');
     if (!b || b.disabled) return;
     sfx('tick');
-    binderPage += Number(b.dataset.page);
+    colState().page += Number(b.dataset.page);
     renderBinder();
     mainViewport.scrollTop = 0;
-    tabScroll.binder = 0;
+    tabScroll[collectionMode] = 0;
   });
   byId('binderList').addEventListener('click', (event) => {
     const target = event.target as Element | null;
     const favorite = target?.closest<HTMLButtonElement>('[data-favorite]');
     if (favorite && favorite.dataset.favorite) {
+      if (collectionMode === 'binder') return;
       const active = toggleFavorite(favorite.dataset.favorite, favorite);
-      if (binderFilter && !active) {
+      if (colState().filter && !active) {
         renderBinder();
         byId('favoritesTab').focus({ preventScroll: true });
       } else {
@@ -2598,11 +2694,20 @@ export async function bootApp(
     const entry = target?.closest<HTMLButtonElement>('[data-person]');
     if (entry && entry.dataset.person) {
       sfx('flip');
-      renderPerson(loadCollectedPerson(entry.dataset.person), 'binder');
+      renderPerson(loadCollectedPerson(entry.dataset.person), collectionMode);
     }
   });
   byId('favoriteButton').addEventListener('click', (event) => {
-    if (!viewed || resultSource === 'social' || resultSource === 'broadcast' || resultSource === 'arena') return;
+    if (
+      !viewed ||
+      resultSource === 'binder' ||
+      resultSource === 'social' ||
+      resultSource === 'broadcast' ||
+      resultSource === 'arena' ||
+      resultSource === 'tower'
+    ) {
+      return;
+    }
     toggleFavorite(personKey(viewed), event.currentTarget as HTMLElement);
     favoriteState();
   });
@@ -3432,7 +3537,7 @@ export async function bootApp(
     giftDialogMode = 'poster';
     openDialog(
       '赠送码已生成',
-      `<p class="share-sub">将图片或赠送码发给好友，对方领取后将获得这张卡</p><img class="share-picture" alt="" src="${sharePicture.toDataURL('image/png')}"><p class="share-code">${escHtml(transfer.code)}</p><p class="gift-meta" data-gift-exp="${transfer.expiresAt}" data-gift-prefix="剩余有效时间：">剩余有效时间：${formatGiftRemain(transfer.expiresAt)}</p><div class="share-actions"><button type="button" class="claim" data-share="save">保存图片</button><button type="button" class="claim" data-share="copy" data-code="${escHtml(transfer.code)}">复制赠送码</button></div><p class="share-note">卡片已暂存，期间不可撤回；超过 1 小时无人领取将自动退回你的图鉴，可随时在首页「礼物 → 我送出的」查看</p>`,
+      `<p class="share-sub">将图片或赠送码发给好友，对方领取后将获得这张卡</p><img class="share-picture" alt="" src="${sharePicture.toDataURL('image/png')}"><p class="share-code">${escHtml(transfer.code)}</p><p class="gift-meta" data-gift-exp="${transfer.expiresAt}" data-gift-prefix="剩余有效时间：">剩余有效时间：${formatGiftRemain(transfer.expiresAt)}</p><div class="share-actions"><button type="button" class="claim" data-share="save">保存图片</button><button type="button" data-share="copy" data-code="${escHtml(transfer.code)}">复制赠送码</button></div><p class="share-note">卡片已暂存，期间不可撤回；超过 1 小时无人领取将自动退回你的背包，可随时在首页「礼物 → 我送出的」查看</p>`,
       back,
     );
     startGiftCountdown();
@@ -3445,7 +3550,7 @@ export async function bootApp(
     giftDialogMode = 'send-confirm';
     openDialog(
       '确认赠送卡片',
-      `<div class="gift-confirm-card"><strong>${escHtml(displayName)}</strong><span>${RARITIES[person.tier]!.key} · ${person.score}</span></div><div class="gift-warn-box"><p>• 赠送后该卡将立即从你的图鉴中移出，并暂存在礼物系统中。</p><p>• 暂存期间<strong>不允许撤回</strong>，仅限 1 名其他玩家凭赠送码或分享图领取。</p><p>• 若超过 <strong>1 小时</strong>无人领取，卡片会自动退回你的图鉴。</p></div><div class="share-actions"><button type="button" class="claim" data-gift="cancel-dialog" style="background:#efe8d8;color:var(--ink)">取消</button><button type="button" class="claim" data-gift="confirm-send">确认赠送</button></div><p class="gift-message" id="giftMessage" role="status"></p>`,
+      `<div class="gift-confirm-card"><strong>${escHtml(displayName)}</strong><span>${RARITIES[person.tier]!.key} · ${person.score}</span></div><div class="gift-warn-box"><p>• 赠送后该卡将立即从你的背包中移出（图鉴记录仍会保留），并暂存在礼物系统中。</p><p>• 暂存期间<strong>不允许撤回</strong>，仅限 1 名其他玩家凭赠送码或分享图领取。</p><p>• 若超过 <strong>1 小时</strong>无人领取，卡片会自动退回你的背包。</p></div><div class="share-actions"><button type="button" class="claim" data-gift="cancel-dialog" style="background:#efe8d8;color:var(--ink)">取消</button><button type="button" class="claim" data-gift="confirm-send">确认赠送</button></div><p class="gift-message" id="giftMessage" role="status"></p>`,
     );
   }
 
@@ -3458,23 +3563,23 @@ export async function bootApp(
     try {
       const res = await giftTransport.sendGift(target.key);
       giftSendTarget = null;
-      // 同步移除本地存档中的该卡（服务端已权威扣卡并更新 rev，此处不重复 commitSave）
+      // 同步移除本地存档背包中的该卡（图鉴 codex 保留，服务端已权威扣卡并更新 rev，此处不重复 commitSave）
+      if (!save.codex.includes(target.key)) save.codex.push(target.key);
       const kIdx = save.keys.indexOf(target.key);
       if (kIdx >= 0) save.keys.splice(kIdx, 1);
       const fIdx = save.favorites.indexOf(target.key);
       if (fIdx >= 0) save.favorites.splice(fIdx, 1);
       const gIdx = (save.gifted ?? []).indexOf(target.key);
       if (gIdx >= 0) save.gifted.splice(gIdx, 1);
-      delete save.cardWishes[target.key];
-      if (save.pastLives) delete save.pastLives[target.key];
       save.trophy!.n.shares = (save.trophy!.n.shares ?? 0) + 1;
       syncTrophyFromSave();
       counters();
       if (screen === 'result' && viewed && personKey(viewed) === target.key) {
         viewed = null;
-        show('binder');
+        showBag();
+      } else if (screen === 'bag' || screen === 'binder') {
+        renderBinder();
       }
-      renderBinder();
       pvp.onSaveReloaded();
       sfx('flip');
       openSentGiftPoster(res.transfer);
@@ -3597,7 +3702,7 @@ export async function bootApp(
           );
         }
       } else {
-        parts.push('<div class="gift-sent-empty">当前没有暂存中的赠送卡<br>可在图鉴打开任意卡片点击「赠送」</div>');
+        parts.push('<div class="gift-sent-empty">当前没有暂存中的赠送卡<br>可在背包打开任意卡片点击「赠送」</div>');
       }
       if (history.length) {
         parts.push('<div class="gift-sent-section">近期记录</div>');
@@ -3648,7 +3753,7 @@ export async function bootApp(
       sfx('flip');
       openDialog(
         '礼物',
-        `<p class="share-sub">来自 ${escHtml(transfer.senderName || '旅人')} 的赠卡</p><img class="share-picture" alt="" src="${giftPicture(person, transfer.code, displayName).toDataURL('image/png')}"><p class="gift-meta" data-gift-exp="${transfer.expiresAt}" data-gift-prefix="剩余领取时间：">剩余领取时间：${formatGiftRemain(transfer.expiresAt)}</p><div class="share-actions"><button type="button" class="claim" data-gift="confirm" ${alreadyOwned ? 'disabled' : ''}>${alreadyOwned ? '已拥有这张卡' : '确认领取'}</button></div><p class="gift-message" id="giftMessage" role="status">${alreadyOwned ? '你的图鉴中已拥有这张卡' : ''}</p>`,
+        `<p class="share-sub">来自 ${escHtml(transfer.senderName || '旅人')} 的赠卡</p><img class="share-picture" alt="" src="${giftPicture(person, transfer.code, displayName).toDataURL('image/png')}"><p class="gift-meta" data-gift-exp="${transfer.expiresAt}" data-gift-prefix="剩余领取时间：">剩余领取时间：${formatGiftRemain(transfer.expiresAt)}</p><div class="share-actions"><button type="button" class="claim" data-gift="confirm" ${alreadyOwned ? 'disabled' : ''}>${alreadyOwned ? '已拥有这张卡' : '确认领取'}</button></div><p class="gift-message" id="giftMessage" role="status">${alreadyOwned ? '你的背包中已拥有这张卡' : ''}</p>`,
         () => openGift('claim'),
       );
       startGiftCountdown();
@@ -3674,6 +3779,7 @@ export async function bootApp(
       giftClaimPreview = null;
       const key = res.transfer.cardKey;
       if (!save.keys.includes(key)) save.keys.push(key);
+      if (!save.codex.includes(key)) save.codex.push(key);
       if (res.transfer.wishId && res.transfer.wishId > 0) {
         save.cardWishes[key] = res.transfer.wishId;
       }
@@ -3702,7 +3808,7 @@ export async function bootApp(
       );
       syncTrophyFromSave();
       counters();
-      if (screen === 'binder') renderBinder();
+      if (screen === 'bag' || screen === 'binder') renderBinder();
       pvp.onSaveReloaded();
       dialog.close();
       revealQueue = [];
@@ -3719,6 +3825,7 @@ export async function bootApp(
     if (ev.kind === 'returned') {
       const key = ev.transfer.cardKey;
       if (!save.keys.includes(key)) save.keys.push(key);
+      if (!save.codex.includes(key)) save.codex.push(key);
       if (ev.transfer.wasFavorite && !save.favorites.includes(key)) {
         save.favorites.push(key);
       }
@@ -3733,9 +3840,9 @@ export async function bootApp(
         (save.pastLives ??= {})[key] = ev.transfer.pastLife;
       }
       counters();
-      if (screen === 'binder') renderBinder();
+      if (screen === 'bag' || screen === 'binder') renderBinder();
       pvp.onSaveReloaded();
-      showGiftToast(`赠送超时未领，「${cname}」已退回你的图鉴`);
+      showGiftToast(`赠送超时未领，「${cname}」已退回你的背包`);
     } else if (ev.kind === 'claimed') {
       showGiftToast(`你赠送的「${cname}」已被 ${ev.transfer.claimedByName || '他人'} 领取`);
     }
@@ -4127,7 +4234,7 @@ export async function bootApp(
 
   function chargeSource(from?: string) {
     const targetId =
-      from === 'pack' ? 'binderButton' : dockOpen ? 'trophyButton' : 'dockMoreButton';
+      from === 'pack' ? 'bagButton' : dockOpen ? 'trophyButton' : 'dockMoreButton';
     const r = byId(targetId).getBoundingClientRect();
     return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width, h: r.height, top: r.y };
   }
@@ -5796,7 +5903,11 @@ export async function bootApp(
     }
 
     statsOfKey.clear();
-    binderPage = 0;
+    collectionMode = 'bag';
+    collectionStates.bag = freshCollectionFilter();
+    collectionStates.binder = freshCollectionFilter();
+    talentSearchInput.value = '';
+    closeTalentSuggest();
     viewed = null;
     clearBatchReveal();
     openedBatch = [];

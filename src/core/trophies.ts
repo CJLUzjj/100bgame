@@ -58,7 +58,7 @@ const attrTrack = (
 
 export const TROPHY_TRACKS: TrophyTrack[] = [
   { id: 'open', name: '开包', goal: (n) => `开启 ${n} 包`, steps: [[50, TW], [300, TB], [1000, TP], [2500, TO], [3600, TX]], value: () => save.draws },
-  { id: 'cards', name: '收藏', goal: (n) => `拥有 ${n} 张卡`, steps: [[50, TW], [300, TB], [1000, TP], [2500, TO], [3600, TX]], value: () => save.keys.length },
+  { id: 'cards', name: '收藏', goal: (n) => `拥有 ${n} 张卡`, steps: [[50, TW], [300, TB], [1000, TP], [2500, TO], [3600, TX]], value: () => save.codex.length },
   { id: 'level', name: '等级', goal: (n) => `升到 ${n} 级`, steps: [[10, TW], [30, TB], [80, TP], [110, TO], [160, TX]], value: () => levelShown.lv },
   { id: 'r', name: 'R', goal: (n) => `拥有 ${n} 张 R`, steps: [[10, TW], [100, TB], [300, TP], [800, TO], [1200, TX]], value: (s) => s.tiers[1]! },
   { id: 'sr', name: 'SR', goal: (n) => `拥有 ${n} 张 SR`, steps: [[1, TW], [20, TB], [80, TP], [250, TO], [350, TX]], value: (s) => s.tiers[2]! },
@@ -151,7 +151,7 @@ export function trophyStats(): TrophyComputedStats {
   const roles = new Set<string>();
   const talents = new Set<number>();
   const eras = [0, 0, 0, 0, 0];
-  for (const key of save.keys) {
+  for (const key of save.codex) {
     let m = trophyMemo.get(key);
     if (!m) {
       try {

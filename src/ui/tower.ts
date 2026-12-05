@@ -302,7 +302,7 @@ export function createTowerController(deps: TowerControllerDeps): TowerControlle
         <div class="pvp-head">
           <div>
             <h2 id="towerTitle">集结远征小队 (${draftSelectedKeys.length}/8)</h2>
-            <p class="pvp-sub">从图鉴中自选最多 8 人出征（不足 6 人将自动补充临时时空旅人）</p>
+            <p class="pvp-sub">从背包中自选最多 8 人出征（不足 6 人将自动补充临时时空旅人）</p>
           </div>
           <button type="button" class="pvp-btn" data-tower-action="draft-cancel">返回</button>
         </div>
@@ -314,7 +314,7 @@ export function createTowerController(deps: TowerControllerDeps): TowerControlle
               <button type="button" class="tower-tactic-btn" data-tower-action="draft-clear">清空</button>
             </div>
           </div>
-          <div class="tower-draft-chips">${selectedChips || '<span class="tower-hint">尚未选择任何图鉴角色（直接出发将由系统生成 6 名时空旅人）</span>'}</div>
+          <div class="tower-draft-chips">${selectedChips || '<span class="tower-hint">尚未选择任何背包角色（直接出发将由系统生成 6 名时空旅人）</span>'}</div>
           <div class="tower-actions-center" style="margin-top:12px">
             <button type="button" class="pvp-btn primary" data-tower-action="launch-run">确认出发 → 第 1 层</button>
           </div>
@@ -328,7 +328,7 @@ export function createTowerController(deps: TowerControllerDeps): TowerControlle
               <option value="cost_asc" ${draftSort === 'cost_asc' ? 'selected' : ''}>按费用升序 (找低费N/R)</option>
             </select>
           </div>
-          <div class="tower-roster-grid">${gridHtml || '<p class="tower-hint">图鉴中暂无匹配人物</p>'}</div>
+          <div class="tower-roster-grid">${gridHtml || '<p class="tower-hint">背包中暂无匹配人物</p>'}</div>
         </div>
       </div>
     `;

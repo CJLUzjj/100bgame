@@ -119,6 +119,7 @@ export function freshPvpState(): PvpSaveState {
 export function freshSave(): SaveData {
   return {
     keys: [],
+    codex: [],
     favorites: [],
     pending: null,
     draws: 0,
@@ -154,7 +155,10 @@ export function parseSaveData(input: unknown): SaveData {
   const raw = input as Record<string, any>;
   try {
     const keys: string[] = Array.isArray(raw.keys) ? [...new Set((raw.keys as unknown[]).filter(validKey))] : [];
+    const rawCodex: string[] = Array.isArray(raw.codex) ? (raw.codex as unknown[]).filter(validKey) : [];
+    const codex: string[] = [...new Set([...rawCodex, ...keys])];
     const present = new Set<string>(keys);
+    const known = new Set<string>(codex);
     const favorites: string[] = Array.isArray(raw.favorites)
       ? [...new Set((raw.favorites as unknown[]).filter((key): key is string => typeof key === 'string' && present.has(key)))]
       : [];
@@ -162,7 +166,7 @@ export function parseSaveData(input: unknown): SaveData {
       typeof id === 'number' && Number.isInteger(id) && id >= 0 && id < WISH_BY_ID.length;
     const cardWishes: Record<string, number> = Object.fromEntries(
       Object.entries(raw.cardWishes ?? {}).filter(
-        (entry): entry is [string, number] => present.has(entry[0]) && validWish(entry[1]) && entry[1] > 0,
+        (entry): entry is [string, number] => known.has(entry[0]) && validWish(entry[1]) && entry[1] > 0,
       ),
     );
     const wishHistory: number[] = Array.isArray(raw.wishHistory)
@@ -252,18 +256,18 @@ export function parseSaveData(input: unknown): SaveData {
         : null;
     const pastLives: Record<string, string> = Object.fromEntries(
       Object.entries(raw.pastLives ?? {})
-        .filter(([key, name]) => present.has(key) && typeof name === 'string')
+        .filter(([key, name]) => known.has(key) && typeof name === 'string')
         .map(([key, name]) => [key, (name as string).slice(0, 20)]),
     );
     const nameOverrides: Record<string, string> = Object.fromEntries(
       Object.entries(raw.nameOverrides ?? {})
-        .filter(([key, name]) => present.has(key) && typeof name === 'string')
+        .filter(([key, name]) => known.has(key) && typeof name === 'string')
         .map(([key, name]) => [key, (name as string).slice(0, 20)]),
     );
     const gifted = Array.isArray(raw.gifted)
       ? raw.gifted.filter((key: unknown): key is string => typeof key === 'string' && present.has(key))
       : [];
-    const urPity = readUrPity(raw.urPity, keys, gifted);
+    const urPity = readUrPity(raw.urPity, codex, gifted);
 
     const readPending = (p: Record<string, unknown> | null | undefined): PendingPackState | null =>
       validPack(p?.cards)
@@ -399,6 +403,7 @@ export function parseSaveData(input: unknown): SaveData {
 
     return {
       keys,
+      codex,
       favorites,
       wishHistory,
       cardWishes,
@@ -420,8 +425,8 @@ export function parseSaveData(input: unknown): SaveData {
       parked,
       baseLimited: true,
       chests: Number.isSafeInteger(raw.chests) && raw.chests >= 0 ? Number(raw.chests) : 0,
-      pity: readPity(raw.pity, 0.8, keys),
-      pitySR: readPity(raw.pitySR, 0.5, keys),
+      pity: readPity(raw.pity, 0.8, codex),
+      pitySR: readPity(raw.pitySR, 0.5, codex),
       urPity,
       pvp,
       tower,
@@ -836,6 +841,9 @@ export function collectCard(
       recentNamesLength = save.keys.length;
     }
   }
+  if (validKey(key) && !save.codex.includes(key)) {
+    save.codex.push(key);
+  }
   save.wishHistory = rememberWish(save.wishHistory, who.wishId);
   const baseWishId = defaultWishId ?? (who.wishId ? loadPerson(key).wishId : undefined);
   if (who.wishId && who.wishId !== baseWishId) save.cardWishes[key] = who.wishId;
@@ -852,6 +860,7 @@ export function drawPackRest(
   if (total <= 1) return [];
   const keep = {
     keys: save.keys.slice(),
+    codex: save.codex.slice(),
     wishHistory: save.wishHistory.slice(),
     cardWishes: { ...save.cardWishes },
     drama: JSON.parse(JSON.stringify(save.drama)),

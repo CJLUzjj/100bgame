@@ -65,6 +65,25 @@ const HOME_OVERRIDES: Record<string, string> = {
   th: 'หน้าหลัก',
 };
 
+const BAG_OVERRIDES: Record<string, [string, string]> = {
+  en: ['Bag', '$1 collected'],
+  'zh-Hant': ['背包', '已收錄 $1 張卡'],
+  ja: ['バッグ', '$1 枚収録'],
+  ko: ['가방', '$1장 도감 등록'],
+  es: ['Mochila', '$1 registradas'],
+  pt: ['Mochila', '$1 registradas'],
+  fr: ['Sac', '$1 enregistrées'],
+  de: ['Tasche', '$1 gesammelt'],
+  it: ['Zaino', '$1 registrate'],
+  ru: ['Сумка', 'Открыто карт: $1'],
+  ar: ['الحقيبة', '$1 مسجلة'],
+  hi: ['बैग', '$1 संग्रहित'],
+  id: ['Tas', '$1 tercatat'],
+  tr: ['Çanta', '$1 kayıtlı'],
+  vi: ['Túi', 'Đã mở khóa $1 thẻ'],
+  th: ['กระเป๋า', 'บันทึกแล้ว $1 ใบ'],
+};
+
 export const I18N: Record<string, I18nPack> = {};
 const localeInFlight = new Map<LangCode, Promise<void>>();
 
@@ -119,6 +138,12 @@ function loadSingleLocale(code: LangCode): Promise<void> {
       if (homeLabel) {
         I18N[code]!.words['主页'] = homeLabel;
       }
+      const bagInfo = BAG_OVERRIDES[code];
+      if (bagInfo) {
+        I18N[code]!.words['背包'] = bagInfo[0];
+        I18N[code]!.words['返回背包'] = bagInfo[0];
+        I18N[code]!.pats.codexOnly = bagInfo[1];
+      }
     })
     .finally(() => {
       localeInFlight.delete(code);
@@ -166,7 +191,8 @@ export const I18N_PATS: [string, RegExp][] = [
   ['ageYM', /^([\d,]+)岁([\d,]+)个月$/],
   ['ageM', /^([\d,]+)个月$/],
   ['yearsMonths', /^岁([\d,]+)个月$/],
-  ['collected', /^已收录 ([\d,]+) 张卡 · ([\d,]+) 张已收藏$/],
+  ['collected', /^已(?:收录|拥有) ([\d,]+) 张卡 · ([\d,]+) 张已收藏$/],
+  ['codexOnly', /^已收录 ([\d,]+) 张卡$/],
   ['rankAria', /^(\w+) ([\d,]+)，查看卡片排名$/],
   ['attrAria', /^(.+)，([\d,]+) 分(?:，(\w+)级)?，超越了 ([\d.]+)% 的人类，查看排名$/],
   ['giftQuota', /^今日已领取 (\d+) \/ (\d+) 份礼物$/],

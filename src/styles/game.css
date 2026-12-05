@@ -274,6 +274,8 @@ h1 .number{background:linear-gradient(100deg,#9a6a22,#d9a94e 40%,#b98432 62%,#8a
 .binder h2{color:var(--ink)}.binder p{color:var(--dim)}
 .binder-head-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:18px 0 14px}
 .binder-head-row .binder-tabs{margin:0;flex:none}
+.binder-tabs[hidden]{display:none}
+.binder.is-codex .talent-search{max-width:260px}
 .talent-search{position:relative;flex:1;max-width:210px;min-width:120px}
 .talent-search-input{width:100%;height:34px;padding:0 12px;border:1px solid #221b251a;border-radius:17px;background:#fff;color:var(--ink);font-size:12.5px;box-shadow:0 2px 6px #00000010;outline:none;transition:border-color .2s,box-shadow .2s}
 .talent-search-input::placeholder{color:var(--dim);opacity:.75}
@@ -356,6 +358,7 @@ dialog::backdrop{background:#1a141f73}
 .binder-open{border-radius:11px}
 .thumb{margin:6px 6px 0;border-radius:5px;box-shadow:0 0 0 1.5px #1c161f,0 0 0 2.5px #ffffff8c}
 .binder-meta{margin:6px 6px 0;padding:8px 38px 8px 9px;border-radius:5px;background:linear-gradient(180deg,#fbf6ea,#f1e7d3);box-shadow:0 0 0 1.5px #1c161f,0 0 0 2.5px #ffffff8c}
+.binder-card.is-codex .binder-meta{padding-right:9px}
 .binder-favorite{right:12px;bottom:14px}
 .binder-portrait-meta{top:11px;left:12px;right:11px}
 
