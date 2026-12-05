@@ -3,6 +3,8 @@ import { AccountStore } from './account/accountStore.js';
 import type { ServerConfig } from './config.js';
 import type { MongoDatabase } from './db/mongo.js';
 import { GiftStore } from './gift/giftStore.js';
+import { ensureGmHttpServer } from './gm/gmServer.js';
+import { GmStore } from './gm/gmStore.js';
 import { handleLogin, handleLogout, handleRegister, handleResume } from './handlers/auth.js';
 import {
   handleGiftClaim,
@@ -65,6 +67,7 @@ export interface HotModuleInstance {
   social: SocialStore;
   pvp: PvpStore;
   gifts: GiftStore;
+  gm: GmStore;
   routes: RouteTable;
   parseClientEnvelope: (raw: string) => ClientEnvelope | null;
   notifyFriendsPresence: (ctx: ServerContext, uid: number, online: boolean) => Promise<void>;
@@ -81,6 +84,8 @@ export function createHotModule(deps: HotModuleDeps): HotModuleInstance {
   const social = new SocialStore(deps.mongo, deps.players, deps.recentBroadcasts);
   const pvp = new PvpStore(deps.mongo, deps.players);
   const gifts = new GiftStore(deps.mongo, deps.players, deps.sessions, deps.config.giftExpireMs);
+  const gm = new GmStore(deps.mongo, deps.players);
+  ensureGmHttpServer(gm);
 
   const routes: RouteTable = {
     'session.ping': { requireAuth: false, handler: handlePing },
@@ -126,6 +131,7 @@ export function createHotModule(deps: HotModuleDeps): HotModuleInstance {
     social,
     pvp,
     gifts,
+    gm,
     routes,
     parseClientEnvelope,
     notifyFriendsPresence,

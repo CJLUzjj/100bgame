@@ -1,4 +1,5 @@
 import type { AuthResult } from '../account/accountService.js';
+import { getGmStore } from '../gm/gmServer.js';
 import { createLogger } from '../logger.js';
 import type { Handler, ServerContext } from '../router.js';
 import type { Session } from '../session.js';
@@ -142,6 +143,11 @@ async function runAuth(
     ctx.players.bindOnline(player);
     session.resumeToken = resumeToken;
 
+    const gm = ctx.gm ?? getGmStore();
+    const announcement = gm
+      ? await gm.getActiveAnnouncement().catch(() => null)
+      : null;
+
     log.info(
       `${action} ok: ${account.username} (uid=${account.uid}) on session ${session.id} (online=${ctx.sessions.authenticatedCount}/${ctx.config.maxOnlinePlayers})`,
     );
@@ -153,6 +159,7 @@ async function runAuth(
         username: account.username,
         player: player.toDTO(),
         resumeToken,
+        ...(announcement ? { announcement } : {}),
       },
       reqId,
     );

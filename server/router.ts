@@ -1,6 +1,7 @@
 import type { AccountService } from './account/accountService.js';
 import type { ServerConfig } from './config.js';
 import type { GiftStore } from './gift/giftStore.js';
+import type { GmStore } from './gm/gmStore.js';
 import { createLogger } from './logger.js';
 import type { PlayerStore } from './player/playerStore.js';
 import type { ClientEnvelope, ClientMessageType, ClientPayloadMap } from './protocol.js';
@@ -19,6 +20,7 @@ export interface ServerContext {
   social: SocialStore;
   pvp: PvpStore;
   gifts: GiftStore;
+  gm?: GmStore;
 }
 
 export type Handler<K extends ClientMessageType> = (

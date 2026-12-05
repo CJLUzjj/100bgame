@@ -2301,3 +2301,12 @@ body.batch-mode #frame>main::-webkit-scrollbar-thumb{background:rgba(34,27,37,.2
 .rpc-toast[hidden] {
   display: none;
 }
+
+.gm-ann-body {
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--ink);
+  max-height: 52vh;
+  overflow-y: auto;
+  word-break: break-word;
+}

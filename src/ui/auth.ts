@@ -833,6 +833,9 @@ export function bootAuth(loader: GameLoaderController): void {
     }
     readyBridge.onAuthStateChanged();
     hideGate();
+    if (!isReconnect && res.announcement) {
+      readyBridge.showAnnouncement?.(res.announcement);
+    }
   }
 
   async function finalizeEntry(entry: PendingEntry): Promise<void> {

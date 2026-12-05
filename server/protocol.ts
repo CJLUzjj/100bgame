@@ -502,6 +502,13 @@ export type ErrorCode =
   | 'VERSION_CONFLICT'
   | 'INTERNAL_ERROR';
 
+export interface AnnouncementDTO {
+  enabled: boolean;
+  title: string;
+  content: string;
+  updatedAt: number;
+}
+
 export interface AuthSuccessPayload {
   sessionId: string;
   uid: number;
@@ -509,6 +516,8 @@ export interface AuthSuccessPayload {
   player: PlayerDTO;
   /** 免密登录凭证（客户端本地保存，下次通过 auth.resume 使用；每次登录/恢复都会签发新凭证） */
   resumeToken: string;
+  /** 当前生效的全服登录公告（未启用或为空时为 null/undefined） */
+  announcement?: AnnouncementDTO | null;
 }
 
 export interface ServerPayloadMap {

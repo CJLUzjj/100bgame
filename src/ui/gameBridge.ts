@@ -1,4 +1,5 @@
 import type {
+  AnnouncementDTO,
   ClientPayloadMap,
   GiftEventPayload,
   GiftTransferDTO,
@@ -94,6 +95,7 @@ export interface GameRuntimeBridge {
   attachPvpTransport: (transport: PvpTransport) => void;
   attachGiftTransport: (transport: GiftTransport) => void;
   onAuthStateChanged: () => void;
+  showAnnouncement?: (announcement: AnnouncementDTO) => void;
   switchToOfflineSave: () => void;
   switchToOnlineSave: (remoteSave: Record<string, unknown> | null | undefined) => boolean;
   onSaveReloaded: () => void;

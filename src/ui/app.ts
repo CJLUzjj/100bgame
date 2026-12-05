@@ -155,6 +155,7 @@ import {
   packThumbs,
 } from '../render/packArt';
 import type {
+  AnnouncementDTO,
   GiftEventPayload,
   GiftTransferDTO,
   LevelDTO,
@@ -5970,6 +5971,15 @@ export async function bootApp(
     onAuthStateChanged: () => {
       social.onAuthStateChanged();
       pvp.onAuthStateChanged();
+    },
+    showAnnouncement: (ann: AnnouncementDTO) => {
+      const title = ann.title?.trim() || '系统公告';
+      const bodyHtml = safe(ann.content || '').replace(/\r?\n/g, '<br>');
+      openDialog(
+        title,
+        `<div class="gm-ann-body">${bodyHtml}</div><div class="share-actions" style="margin-top:16px"><button type="button" class="claim" id="gmAnnConfirm">我知道了</button></div>`,
+      );
+      byId('gmAnnConfirm').addEventListener('click', () => dialog.close());
     },
     switchToOfflineSave,
     switchToOnlineSave,
