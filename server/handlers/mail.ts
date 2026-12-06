@@ -46,6 +46,7 @@ export const handleMailClaim: Handler<'mail.claim'> = async (ctx, session, paylo
       claimedAt: res.claimedAt,
       packs: res.packs,
       chests: res.chests,
+      forgeMaterials: res.forgeMaterials,
       currentPack: res.currentPack,
       unreadCount: res.unreadCount,
       rev: res.rev,
