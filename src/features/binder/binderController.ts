@@ -1,6 +1,7 @@
 import { ABILITIES, ATTRIBUTES, personKey, RARITIES } from '../../../shared/gen/generator.js';
 import { number } from '../../../shared/gen/rng.js';
 import { tr } from '../../core/i18n';
+import { getForgeLevel } from '../../core/forge';
 import { loadCollectedPerson, save } from '../../core/save';
 import { byId } from '../../render/art';
 import { portrait } from '../../render/portrait';
@@ -374,10 +375,12 @@ export function createBinderController(deps: BinderControllerDeps): BinderContro
               return `<button type="button" class="binder-favorite favorite" data-favorite="${key}" aria-pressed="${active}" aria-label="${label}" title="${label}">${icon('heart')}</button>`;
             })()
           : '';
+        const forgeLv = isCodex ? 0 : getForgeLevel(save, key);
+        const forgeBadge = forgeLv > 0 ? `<span class="forge-lv-badge">+${forgeLv}</span>` : '';
         return `<article class="binder-card${isCodex ? ' is-codex' : ''} rarity-frame ${RARITIES[p.tier]!.key}" style="--i:${Math.min(i, 12)}">
       <button type="button" class="binder-open" data-person="${key}">
         <span class="thumb"><canvas width="336" height="176" aria-hidden="true"></canvas></span>
-        <span class="binder-meta"><strong>${escHtml(deps.nameOf(p))}</strong><small>${sortTag}${escHtml(p.place)} · ${Math.floor(p.age / 12) || p.age}${p.age >= 12 ? '岁' : '个月'}</small></span>
+        <span class="binder-meta"><strong>${escHtml(deps.nameOf(p))}${forgeBadge}</strong><small>${sortTag}${escHtml(p.place)} · ${Math.floor(p.age / 12) || p.age}${p.age >= 12 ? '岁' : '个月'}</small></span>
       </button>
       <div class="portrait-meta binder-portrait-meta">${serial(p)}${cardGrade(p, key)}</div>
       ${favBtn}

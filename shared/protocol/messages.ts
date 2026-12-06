@@ -1,6 +1,9 @@
 /**
  * WebSocket Client <-> Server 消息信封、请求/响应映射与原始消息解析
  */
+import type { ForgeOutcome } from '../rules/forge.js';
+import type { ForgeItemId, ForgeSaveState } from '../types.js';
+export type { ForgeItemId };
 import type {
   DramaDTO,
   LevelDTO,
@@ -90,6 +93,11 @@ export interface ClientPayloadMap {
   'mail.claim': { mailId: string };
   'mail.claimAll': Record<string, never>;
   'mail.delete': { mailId: string };
+  'forge.convert': { keys: string[]; allowForged?: boolean };
+  'forge.craft': { itemId: ForgeItemId; count?: number };
+  'forge.strike': { cardKey: string; lucky?: boolean; steady?: boolean; protect?: boolean };
+  'forge.spark': { cardKey: string };
+  'forge.inherit': { sourceKey: string; targetKey: string };
 }
 
 export type ClientMessageType = keyof ClientPayloadMap;
@@ -267,6 +275,53 @@ export interface ServerPayloadMap {
     unreadCount: number;
   };
   'mail.new': MailNewPayload;
+  'forge.convert.ok': {
+    removedKeys: string[];
+    gainedMaterials: number;
+    refundMaterials: number;
+    forge: ForgeSaveState;
+    rev: number;
+    updatedAt: number;
+  };
+  'forge.craft.ok': {
+    itemId: ForgeItemId;
+    count: number;
+    spentMaterials: number;
+    forge: ForgeSaveState;
+    rev: number;
+    updatedAt: number;
+  };
+  'forge.strike.ok': {
+    cardKey: string;
+    outcome: ForgeOutcome;
+    prevLevel: number;
+    newLevel: number;
+    spentMaterials: number;
+    wasFrenzy: boolean;
+    triggeredFrenzy: boolean;
+    protectedBreak: boolean;
+    steadiedDamage: boolean;
+    forge: ForgeSaveState;
+    rev: number;
+    updatedAt: number;
+  };
+  'forge.spark.ok': {
+    cardKey: string;
+    streak: number;
+    frenzyLeft: number;
+    triggeredFrenzy: boolean;
+    forge: ForgeSaveState;
+    rev: number;
+    updatedAt: number;
+  };
+  'forge.inherit.ok': {
+    sourceKey: string;
+    targetKey: string;
+    transferredLevel: number;
+    forge: ForgeSaveState;
+    rev: number;
+    updatedAt: number;
+  };
   error: {
     code: ErrorCode;
     message: string;

@@ -50,6 +50,16 @@ export function createBridgeTransports(deps: BridgeTransportDeps): {
         revQueue.runAuthorityCall((baseRev) => client.claimMarket(kind, offerIndex, baseRev)),
       unlockTrophies: () => revQueue.runAuthorityCall((baseRev) => client.unlockTrophies(baseRev)),
       bumpTrophy: (field) => revQueue.runAuthorityCall((baseRev) => client.bumpTrophy(field, baseRev)),
+      forgeConvert: (keys, allowForged) =>
+        revQueue.runAuthorityCall((baseRev) => client.forgeConvert(keys, allowForged, baseRev)),
+      forgeCraft: (itemId, count) =>
+        revQueue.runAuthorityCall((baseRev) => client.forgeCraft(itemId, count, baseRev)),
+      forgeStrike: (cardKey, opts) =>
+        revQueue.runAuthorityCall((baseRev) => client.forgeStrike(cardKey, opts, baseRev)),
+      forgeSpark: (cardKey) =>
+        revQueue.runAuthorityCall((baseRev) => client.forgeSpark(cardKey, baseRev)),
+      forgeInherit: (sourceKey, targetKey) =>
+        revQueue.runAuthorityCall((baseRev) => client.forgeInherit(sourceKey, targetKey, baseRev)),
     },
     social: {
       isOnline,

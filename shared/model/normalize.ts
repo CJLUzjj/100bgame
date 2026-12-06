@@ -12,8 +12,10 @@ import {
   validPackKey,
 } from '../gen/packs.js';
 import { applyWish, availableWish, RECENT_WISH_LIMIT, WISH_BY_ID } from '../gen/wishes.js';
-import { BASE_START, freshSave, freshTowerState } from './fresh.js';
+import { BASE_START, freshForgeState, freshSave, freshTowerState } from './fresh.js';
 import type {
+  ForgeItemId,
+  ForgeSaveState,
   MarketState,
   PendingCardRef,
   PendingPackState,
@@ -300,6 +302,35 @@ export function normalizeSave(input: unknown): SaveData {
         }
       : freshTowerState();
 
+    const rf = raw.forge && typeof raw.forge === 'object' && !Array.isArray(raw.forge) ? (raw.forge as Record<string, unknown>) : null;
+    const forgeItemIds: ForgeItemId[] = ['lucky', 'steady', 'protect', 'spark', 'inherit'];
+    const readForgeMap = (obj: unknown, min: number, max: number): Record<string, number> => {
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {};
+      const out: Record<string, number> = {};
+      for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+        if (!present.has(k)) continue;
+        if (typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max) {
+          out[k] = v;
+        }
+      }
+      return out;
+    };
+    const forge: ForgeSaveState = rf
+      ? {
+          materials: typeof rf.materials === 'number' && Number.isSafeInteger(rf.materials) && rf.materials >= 0 ? rf.materials : 0,
+          items: Object.fromEntries(
+            forgeItemIds.map((id) => {
+              const rawItems = rf.items && typeof rf.items === 'object' && !Array.isArray(rf.items) ? (rf.items as Record<string, unknown>) : null;
+              const v = rawItems?.[id];
+              return [id, typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0];
+            }),
+          ) as Record<ForgeItemId, number>,
+          levels: readForgeMap(rf.levels, 1, Number.MAX_SAFE_INTEGER),
+          streaks: readForgeMap(rf.streaks, 1, 9),
+          frenzyLeft: readForgeMap(rf.frenzyLeft, 1, 5),
+        }
+      : freshForgeState();
+
     return {
       keys,
       codex,
@@ -329,6 +360,7 @@ export function normalizeSave(input: unknown): SaveData {
       urPity,
       pvp,
       tower,
+      forge,
     };
   } catch {
     return fresh;

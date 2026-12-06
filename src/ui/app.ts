@@ -131,6 +131,7 @@ import type {
 } from './gameBridge';
 import { icon, mountStaticIcons } from './icons';
 import { createPvpController } from './pvp';
+import { createForgeController } from './forge';
 import { createTowerController } from './tower';
 import { badge, exceededPercent, radarMarkup } from './radar';
 import { createSocialController } from './social';
@@ -201,6 +202,7 @@ export async function bootApp(
     social: byId('socialView'),
     arena: byId('arenaView'),
     tower: byId('towerView'),
+    forge: byId('forgeView'),
   };
   const stage = byId('stage');
   const pouch = byId<HTMLButtonElement>('pouch');
@@ -318,7 +320,7 @@ export async function bootApp(
   const dockMoreButton = byId<HTMLButtonElement>('dockMoreButton');
   const dockMoreDot = byId('dockMoreDot');
   const socialBadge = byId('socialBadge');
-  const tabIds: Record<'home' | 'bag' | 'binder' | 'trophy' | 'market' | 'social' | 'arena' | 'tower', string> = {
+  const tabIds: Record<'home' | 'bag' | 'binder' | 'trophy' | 'market' | 'social' | 'arena' | 'tower' | 'forge', string> = {
     home: 'homeButton',
     bag: 'bagButton',
     binder: 'binderButton',
@@ -327,8 +329,9 @@ export async function bootApp(
     social: 'socialButton',
     arena: 'arenaButton',
     tower: 'towerButton',
+    forge: 'forgeButton',
   };
-  const drawerTabs = new Set<ScreenName>(['binder', 'trophy', 'social', 'arena', 'tower']);
+  const drawerTabs = new Set<ScreenName>(['binder', 'trophy', 'social', 'arena', 'tower', 'forge']);
   const tabScroll: Record<string, number> = {
     home: 0,
     bag: 0,
@@ -338,6 +341,7 @@ export async function bootApp(
     social: 0,
     arena: 0,
     tower: 0,
+    forge: 0,
   };
   let dockOpen = false;
 
@@ -1896,6 +1900,27 @@ export async function bootApp(
     nameOf,
   });
 
+  const forge = createForgeController({
+    container: byId('forgeView'),
+    sfx,
+    nameOf,
+    onSaveChanged: () => {
+      counters();
+      renderBinder();
+    },
+  });
+
+  function showForge(): void {
+    if (opening || chestBusy) return;
+    if (screen === 'forge') {
+      setDockOpen(false);
+      return;
+    }
+    sfx('nav');
+    show('forge');
+    forge.open();
+  }
+
   function showTower(): void {
     if (opening || chestBusy) return;
     if (screen === 'tower') {
@@ -2027,6 +2052,7 @@ export async function bootApp(
   });
   byId('arenaButton').addEventListener('click', showArena);
   byId('towerButton').addEventListener('click', showTower);
+  byId('forgeButton').addEventListener('click', showForge);
   byId('socialButton').addEventListener('click', showSocial);
   byId('favoriteButton').addEventListener('click', (event) => {
     if (
@@ -3850,6 +3876,7 @@ export async function bootApp(
     setOnlineMutationHandler,
     attachAuthorityTransport: (t) => {
       authorityTransport = t;
+      forge.attachTransport(t);
     },
     attachSocialTransport: (t) => social.attachTransport(t),
     attachPvpTransport: (t) => {

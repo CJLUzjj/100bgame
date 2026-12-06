@@ -1,5 +1,7 @@
 export type {
   DramaState,
+  ForgeItemId,
+  ForgeSaveState,
   GiftDayState,
   LevelState,
   MarketState,

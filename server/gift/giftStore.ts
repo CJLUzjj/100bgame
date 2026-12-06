@@ -279,6 +279,17 @@ export class GiftStore {
       const gIdx = gArr.indexOf(cardKey);
       if (gIdx >= 0) gArr.splice(gIdx, 1);
 
+      const forgeObj = s.forge;
+      if (forgeObj && typeof forgeObj === 'object' && !Array.isArray(forgeObj)) {
+        const f = forgeObj as Record<string, unknown>;
+        for (const mapName of ['levels', 'streaks', 'frenzyLeft'] as const) {
+          const m = f[mapName];
+          if (m && typeof m === 'object' && !Array.isArray(m)) {
+            delete (m as Record<string, unknown>)[cardKey];
+          }
+        }
+      }
+
       const tn = ensureTrophyN(s);
       tn.shares = (typeof tn.shares === 'number' && Number.isFinite(tn.shares) ? tn.shares : 0) + 1;
     });

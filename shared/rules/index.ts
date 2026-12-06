@@ -5,3 +5,4 @@ export * from './chest.js';
 export * from './cost.js';
 export * from './trophy.js';
 export * from './pastLife.js';
+export * from './forge.js';

@@ -7,6 +7,7 @@ import type {
   ClientMessageType,
   ClientPayloadMap,
   ErrorCode,
+  ForgeItemId,
   GiftEventPayload,
   GiftTransferDTO,
   IncrementalMutation,
@@ -503,6 +504,76 @@ export class GameClient {
   async deleteMail(mailId: string): Promise<ServerPayloadMap['mail.delete.ok']> {
     const res = await this.request('mail.delete', { mailId });
     if (res.type !== 'mail.delete.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 批量分解闲置卡片为淬火石 */
+  async forgeConvert(
+    keys: string[],
+    allowForged = false,
+    baseRev?: number,
+  ): Promise<ServerPayloadMap['forge.convert.ok']> {
+    const res = await this.request('forge.convert', { keys, ...(allowForged ? { allowForged: true } : {}) }, baseRev);
+    if (res.type !== 'forge.convert.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 使用淬火石兑换特殊锻造道具 */
+  async forgeCraft(
+    itemId: ForgeItemId,
+    count = 1,
+    baseRev?: number,
+  ): Promise<ServerPayloadMap['forge.craft.ok']> {
+    const res = await this.request('forge.craft', { itemId, count }, baseRev);
+    if (res.type !== 'forge.craft.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 对目标卡片执行一次强化 */
+  async forgeStrike(
+    cardKey: string,
+    opts: { lucky?: boolean; steady?: boolean; protect?: boolean } = {},
+    baseRev?: number,
+  ): Promise<ServerPayloadMap['forge.strike.ok']> {
+    const res = await this.request(
+      'forge.strike',
+      {
+        cardKey,
+        ...(opts.lucky ? { lucky: true } : {}),
+        ...(opts.steady ? { steady: true } : {}),
+        ...(opts.protect ? { protect: true } : {}),
+      },
+      baseRev,
+    );
+    if (res.type !== 'forge.strike.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 使用狂热火种 */
+  async forgeSpark(cardKey: string, baseRev?: number): Promise<ServerPayloadMap['forge.spark.ok']> {
+    const res = await this.request('forge.spark', { cardKey }, baseRev);
+    if (res.type !== 'forge.spark.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 使用传承铭石转移强化等级 */
+  async forgeInherit(
+    sourceKey: string,
+    targetKey: string,
+    baseRev?: number,
+  ): Promise<ServerPayloadMap['forge.inherit.ok']> {
+    const res = await this.request('forge.inherit', { sourceKey, targetKey }, baseRev);
+    if (res.type !== 'forge.inherit.ok') {
       throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
     }
     return res.payload;

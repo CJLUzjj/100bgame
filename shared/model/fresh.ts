@@ -1,5 +1,5 @@
 import { dramaState } from '../gen/packs.js';
-import type { PvpSaveState, SaveData, TowerSaveState } from './save.js';
+import type { ForgeSaveState, PvpSaveState, SaveData, TowerSaveState } from './save.js';
 
 export const BASE_START = 10;
 
@@ -23,6 +23,22 @@ export function freshTowerState(): TowerSaveState {
     totalWins: 0,
     bossesDefeated: 0,
     activeRun: null,
+  };
+}
+
+export function freshForgeState(): ForgeSaveState {
+  return {
+    materials: 0,
+    items: {
+      lucky: 0,
+      steady: 0,
+      protect: 0,
+      spark: 0,
+      inherit: 0,
+    },
+    levels: {},
+    streaks: {},
+    frenzyLeft: {},
   };
 }
 
@@ -56,5 +72,6 @@ export function freshSave(initSettings?: { guideSeen?: boolean; sound?: boolean 
     parked: {},
     pvp: freshPvpState(),
     tower: freshTowerState(),
+    forge: freshForgeState(),
   };
 }

@@ -1,4 +1,11 @@
 import { handleLogin, handleLogout, handleRegister, handleResume } from './handlers/auth.js';
+import {
+  handleForgeConvert,
+  handleForgeCraft,
+  handleForgeInherit,
+  handleForgeSpark,
+  handleForgeStrike,
+} from './handlers/forge.js';
 import { handleGiftClaim, handleGiftList, handleGiftLookup, handleGiftSend } from './handlers/gift.js';
 import {
   handleMailClaim,
@@ -79,5 +86,10 @@ export function createRoutes(): RouteTable {
     'pvp.opponent': { requireAuth: true, handler: handlePvpOpponent },
     'pvp.report': { requireAuth: true, handler: handlePvpReport },
     'tower.leaderboard': { requireAuth: true, handler: handleTowerLeaderboard },
+    'forge.convert': { requireAuth: true, checkRev: true, handler: handleForgeConvert },
+    'forge.craft': { requireAuth: true, checkRev: true, handler: handleForgeCraft },
+    'forge.strike': { requireAuth: true, checkRev: true, handler: handleForgeStrike },
+    'forge.spark': { requireAuth: true, checkRev: true, handler: handleForgeSpark },
+    'forge.inherit': { requireAuth: true, checkRev: true, handler: handleForgeInherit },
   };
 }

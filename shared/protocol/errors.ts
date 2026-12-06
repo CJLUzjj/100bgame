@@ -20,6 +20,8 @@ export type ErrorCode =
   | 'ALREADY_OWNED'
   | 'MAIL_CLAIMED'
   | 'MAIL_EXPIRED'
+  | 'INSUFFICIENT_FUNDS'
+  | 'CARD_LOCKED'
   | 'VERSION_CONFLICT'
   | 'INTERNAL_ERROR';
 

@@ -1,6 +1,7 @@
 import type {
   AnnouncementDTO,
   ClientPayloadMap,
+  ForgeItemId,
   GiftEventPayload,
   GiftTransferDTO,
   IncrementalMutation,
@@ -73,6 +74,14 @@ export interface AuthorityTransport {
   claimMarket: (kind: 'gold' | 'base' | 'offer', offerIndex?: number) => Promise<ServerPayloadMap['market.claim.ok']>;
   unlockTrophies: () => Promise<ServerPayloadMap['trophy.unlock.ok']>;
   bumpTrophy: (field: 'shares') => Promise<ServerPayloadMap['trophy.bump.ok']>;
+  forgeConvert: (keys: string[], allowForged?: boolean) => Promise<ServerPayloadMap['forge.convert.ok']>;
+  forgeCraft: (itemId: ForgeItemId, count?: number) => Promise<ServerPayloadMap['forge.craft.ok']>;
+  forgeStrike: (
+    cardKey: string,
+    opts?: { lucky?: boolean; steady?: boolean; protect?: boolean },
+  ) => Promise<ServerPayloadMap['forge.strike.ok']>;
+  forgeSpark: (cardKey: string) => Promise<ServerPayloadMap['forge.spark.ok']>;
+  forgeInherit: (sourceKey: string, targetKey: string) => Promise<ServerPayloadMap['forge.inherit.ok']>;
 }
 
 export interface GiftTransport {

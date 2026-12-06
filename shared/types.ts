@@ -280,6 +280,16 @@ export interface PvpSaveState {
   history: PvpRecord[];
 }
 
+export type ForgeItemId = 'lucky' | 'steady' | 'protect' | 'spark' | 'inherit';
+
+export interface ForgeSaveState {
+  materials: number;
+  items: Record<ForgeItemId, number>;
+  levels: Record<string, number>;
+  streaks: Record<string, number>;
+  frenzyLeft: Record<string, number>;
+}
+
 export interface SaveData {
   keys: string[];
   codex: string[];
@@ -309,6 +319,7 @@ export interface SaveData {
   urPity: number;
   pvp: PvpSaveState;
   tower?: TowerSaveState;
+  forge?: ForgeSaveState;
 }
 
 export type TowerNodeType = 'battle' | 'elite' | 'camp' | 'event' | 'shop' | 'boss';
@@ -502,5 +513,6 @@ export type ScreenId =
   | 'trophy'
   | 'social'
   | 'arena'
-  | 'tower';
+  | 'tower'
+  | 'forge';
 export type ScreenName = ScreenId;
