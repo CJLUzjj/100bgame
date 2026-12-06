@@ -8,7 +8,7 @@ import {
   type BattleReport,
   type BattleUnitSnapshot,
   type UnitStateSnapshot,
-} from '../core/battle';
+} from '../../shared/rules/battle.js';
 import { portrait } from '../render/portrait';
 
 export interface BattlePlayerOptions {

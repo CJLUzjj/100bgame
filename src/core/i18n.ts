@@ -1,7 +1,7 @@
 import type { I18nPack, LangCode } from '../types';
 import { detectInitialLang, isSupportedLang, LANG_ICON, LANG_KEY, LANGS } from './langMeta';
-import { localName, NAME_LATIN, toHant } from './names';
-import { historicalProfileWishes, WISH_CALLS } from './wishes';
+import { localName, NAME_LATIN, toHant } from '../../shared/gen/names.js';
+import { historicalProfileWishes, WISH_CALLS } from '../../shared/gen/wishes.js';
 
 export { LANGS, LANG_KEY, LANG_ICON };
 

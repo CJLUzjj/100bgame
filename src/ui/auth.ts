@@ -1,8 +1,8 @@
 /**
- * 登录 / 注册 / 单机模式入口界面（首屏独立轻壳）：
+ * 登录 / 注册入口界面（首屏独立轻壳）：
  * - 零依赖游戏主逻辑与大数据包，打开网页瞬间即可弹出；
  * - 后台静默预加载游戏主模块与按需语言包；
- * - 若用户完成登录 / 注册 / 免密恢复或点击单机模式时游戏主包仍在加载，平滑展示带实时阶段与百分比的进度条，加载完成后无缝入场；
+ * - 若用户完成登录 / 注册 / 免密恢复时游戏主包仍在加载，平滑展示带实时阶段与百分比的进度条，加载完成后无缝入场；
  * - 视觉贴合游戏「纸质人生档案 · 烫金编号 · 稀有度卡框 · 深紫漆器按钮」风格。
  */
 import type { LangCode } from '../types';
@@ -15,6 +15,8 @@ import {
   SHELL_I18N,
 } from '../core/langMeta';
 import { GameClient, GameClientError, type AuthSuccessPayload } from '../net/gameClient';
+import { createRevSyncQueue } from '../services/syncQueue';
+import { createBridgeTransports } from '../services/transports';
 import type {
   BootProgressEvent,
   BootStageKey,
@@ -24,13 +26,10 @@ import type {
 
 const TOKEN_KEY = 'archive-auth-token';
 const USER_KEY = 'archive-auth-user';
-const LAST_MODE_KEY = 'archive-auth-mode';
 const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
 
 type GateView = 'restoring' | 'loading' | 'login' | 'register' | 'account';
-type PendingEntry =
-  | { mode: 'offline' }
-  | { mode: 'online'; res: AuthSuccessPayload; isReconnect: boolean };
+type PendingEntry = { mode: 'online'; res: AuthSuccessPayload; isReconnect: boolean };
 
 const EN: Record<string, string> = {
   正在恢复云端档案: 'Restoring your cloud archive',
@@ -181,9 +180,6 @@ const local = {
 const USER_ICON =
   '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.6"/><path d="M4.8 20c.9-3.9 3.7-6 7.2-6s6.3 2.1 7.2 6"/></svg>';
 
-const OFFLINE_PACK_ICON =
-  '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2.6"/><path d="M5 7.5h14M9.5 13.5l2.5-2.5 2.5 2.5-2.5 2.5z"/></svg>';
-
 const ARROW_ICON =
   '<svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10h11M11 5.5L15.5 10 11 14.5"/></svg>';
 
@@ -209,20 +205,10 @@ export function bootAuth(loader: GameLoaderController): void {
   let syncTimer: ReturnType<typeof setTimeout> | null = null;
   let hasUnsyncedChanges = false;
   let inFlightMutations = 0;
-  let expectedRev = 0;
   let resyncInFlight = false;
   let resyncQueued = false;
-  let revQueue: Promise<unknown> = Promise.resolve();
   let authAttemptSeq = 0;
-
-  function enqueueRevOp<T>(fn: () => Promise<T>): Promise<T> {
-    const next = revQueue.then(fn, fn);
-    revQueue = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    return next;
-  }
+  const revQueue = createRevSyncQueue(client);
 
   let pendingEntry: PendingEntry | null = null;
   let loadError = '';
@@ -248,17 +234,17 @@ export function bootAuth(loader: GameLoaderController): void {
         case 'RATE_LIMITED':
           return t('尝试次数过多，请稍后再试');
         case 'SERVER_FULL':
-          return t('当前服务器在线人数已满，请稍后再试或先体验单机模式');
+          return t('当前服务器在线人数已满，请稍后再试');
         case 'INVALID_INPUT':
           return t('输入有误');
         case 'DISCONNECTED':
         case 'TIMEOUT':
-          return t('无法连接到服务器，请确认服务端与 MongoDB 已启动，或选择单机模式');
+          return t('无法连接到服务器，请确认服务端与 MongoDB 已启动');
         default:
           return t('服务器开小差了，请稍后再试');
       }
     }
-    return t('无法连接到服务器，请确认服务端与 MongoDB 已启动，或选择单机模式');
+    return t('无法连接到服务器，请确认服务端与 MongoDB 已启动');
   }
 
   /* ---------------- 在线存档增量 RPC（带版本号校验）与自动全量对齐 ---------------- */
@@ -271,7 +257,7 @@ export function bootAuth(loader: GameLoaderController): void {
 
   /** 版本冲突 / 断线重连 / 新账号初始化时向服务端拉取最新权威存档，对齐双端状态与 rev */
   function triggerFullResync(): void {
-    if (!bridge || bridge.getPlayMode() !== 'online') return;
+    if (!bridge) return;
     if (client.state !== 'open' || !client.player) {
       hasUnsyncedChanges = true;
       return;
@@ -295,8 +281,8 @@ export function bootAuth(loader: GameLoaderController): void {
       .pullAuthoritySave(initSettings)
       .then((serverPlayer) => {
         resyncInFlight = false;
-        expectedRev = serverPlayer.rev;
-        if (bridge && bridge.getPlayMode() === 'online') {
+        revQueue.setExpectedRev(serverPlayer.rev);
+        if (bridge) {
           bridge.switchToOnlineSave(serverPlayer.saveData);
           bridge.onSaveReloaded();
         }
@@ -314,23 +300,23 @@ export function bootAuth(loader: GameLoaderController): void {
   }
 
   function dispatchOnlineMutation(mutation: Parameters<GameClient['sendMutation']>[0]): void {
-    if (!bridge || bridge.getPlayMode() !== 'online') return;
+    if (!bridge) return;
     if (client.state !== 'open' || !client.player) {
       hasUnsyncedChanges = true;
       return;
     }
     inFlightMutations++;
-    void enqueueRevOp(async () => {
+    void revQueue.enqueue(async () => {
       try {
-        const resRev = await client.sendMutation(mutation, expectedRev);
-        expectedRev = Math.max(expectedRev, resRev);
+        const resRev = await client.sendMutation(mutation, revQueue.getExpectedRev());
+        revQueue.bumpExpectedRev(resRev);
       } catch (err) {
         if (err instanceof GameClientError && err.code === 'VERSION_CONFLICT') {
           try {
             const p = await client.pullAuthoritySave();
-            expectedRev = p.rev;
-            const retryRev = await client.sendMutation(mutation, expectedRev);
-            expectedRev = Math.max(expectedRev, retryRev);
+            revQueue.setExpectedRev(p.rev);
+            const retryRev = await client.sendMutation(mutation, revQueue.getExpectedRev());
+            revQueue.bumpExpectedRev(retryRev);
             return;
           } catch {
             /* ignore */
@@ -362,103 +348,19 @@ export function bootAuth(loader: GameLoaderController): void {
       syncHandlerBound = true;
       readyBridge.setOnlineSyncHandler(scheduleOnlineSync);
       readyBridge.setOnlineMutationHandler(dispatchOnlineMutation);
-      const runAuthorityCall = <T extends { rev: number }>(
-        fn: (baseRev: number) => Promise<T>,
-      ): Promise<T> =>
-        enqueueRevOp(async () => {
-          try {
-            const res = await fn(expectedRev);
-            expectedRev = Math.max(expectedRev, res.rev);
-            return res;
-          } catch (err) {
-            if (err instanceof GameClientError && err.code === 'VERSION_CONFLICT') {
-              // 自动拉取服务端最新版本号并重试一次，消除异步事件或并发导致的版本错位
-              const serverPlayer = await client.pullAuthoritySave();
-              expectedRev = serverPlayer.rev;
-              const retried = await fn(expectedRev);
-              expectedRev = Math.max(expectedRev, retried.rev);
-              return retried;
-            }
-            throw err;
-          }
-        });
-      readyBridge.attachAuthorityTransport({
-        isOnline: () => readyBridge.getPlayMode() === 'online' && client.state === 'open' && !!client.player,
-        pullSave: async (initSettings) => {
-          const p = await client.pullAuthoritySave(initSettings);
-          expectedRev = p.rev;
-          return p;
+      const transports = createBridgeTransports({
+        client,
+        revQueue,
+        openLoginGate: () => showGate('login'),
+        onGiftReturned: (rev) => {
+          if (typeof rev === 'number') revQueue.bumpExpectedRev(rev);
+          if (resyncInFlight) resyncQueued = true;
         },
-        preparePack: (packKey, name) => runAuthorityCall((baseRev) => client.preparePack(packKey, name, baseRev)),
-        openPack: (packKey, count, name) => runAuthorityCall((baseRev) => client.openPack(packKey, count, name, baseRev)),
-        selectPack: (currentPack) => runAuthorityCall((baseRev) => client.selectPack(currentPack, baseRev)),
-        openChests: (count) => runAuthorityCall((baseRev) => client.openChests(count, baseRev)),
-        restockMarket: () => runAuthorityCall((baseRev) => client.restockMarket(baseRev)),
-        claimMarket: (kind, offerIndex) => runAuthorityCall((baseRev) => client.claimMarket(kind, offerIndex, baseRev)),
-        unlockTrophies: () => runAuthorityCall((baseRev) => client.unlockTrophies(baseRev)),
-        bumpTrophy: (field) => runAuthorityCall((baseRev) => client.bumpTrophy(field, baseRev)),
       });
-      readyBridge.attachSocialTransport({
-        isOnline: () => readyBridge.getPlayMode() === 'online' && client.state === 'open' && !!client.player,
-        getMe: () =>
-          client.player
-            ? { uid: client.player.uid, name: client.player.name, username: client.username }
-            : null,
-        openLoginGate: () => showGate('login'),
-        getSocialList: () => client.getSocialList(),
-        getRecommendedFriends: () => client.getRecommendedFriends(),
-        searchPlayer: (uid) => client.searchPlayer(uid),
-        sendFriendRequest: (toUid) => client.sendFriendRequest(toUid),
-        respondFriendRequest: (fromUid, accept) => client.respondFriendRequest(fromUid, accept),
-        removeFriend: (friendUid) => client.removeFriend(friendUid),
-        getPlayerShowcase: (uid) => client.getPlayerShowcase(uid),
-        onWorldBroadcast: (fn) => client.on('world.broadcast', fn),
-        onSocialEvent: (fn) => client.on('social.event', fn),
-      });
-      readyBridge.attachPvpTransport({
-        isOnline: () => readyBridge.getPlayMode() === 'online' && client.state === 'open' && !!client.player,
-        getMe: () =>
-          client.player
-            ? { uid: client.player.uid, name: client.player.name, username: client.username }
-            : null,
-        openLoginGate: () => showGate('login'),
-        getPvpState: () => client.getPvpState(),
-        savePvpDefense: (lineup, totalCost) => client.savePvpDefense(lineup, totalCost),
-        matchPvpOpponents: (excludeUids) => client.matchPvpOpponents(excludeUids),
-        getPvpOpponent: (uid) => client.getPvpOpponent(uid),
-        reportPvpBattle: (payload) => client.reportPvpBattle(payload),
-        getTowerLeaderboard: () => client.getTowerLeaderboard(),
-      });
-      readyBridge.attachGiftTransport({
-        isOnline: () => readyBridge.getPlayMode() === 'online' && client.state === 'open' && !!client.player,
-        openLoginGate: () => showGate('login'),
-        sendGift: (key) =>
-          enqueueRevOp(async () => {
-            const res = await client.sendGift(key);
-            expectedRev = Math.max(expectedRev, res.rev);
-            return res;
-          }),
-        lookupGift: (code) => client.lookupGift(code),
-        claimGift: (code) =>
-          enqueueRevOp(async () => {
-            const res = await client.claimGift(code);
-            expectedRev = Math.max(expectedRev, res.rev);
-            return res;
-          }),
-        listGifts: () => client.listGifts(),
-        onGiftEvent: (fn) =>
-          client.on('gift.event', (ev) => {
-            fn(ev);
-            if (ev.kind === 'returned') {
-              if (typeof ev.rev === 'number' && ev.rev > expectedRev) {
-                expectedRev = ev.rev;
-              }
-              if (resyncInFlight) {
-                resyncQueued = true;
-              }
-            }
-          }),
-      });
+      readyBridge.attachAuthorityTransport(transports.authority);
+      readyBridge.attachSocialTransport(transports.social);
+      readyBridge.attachPvpTransport(transports.pvp);
+      readyBridge.attachGiftTransport(transports.gift);
     }
     return readyBridge;
   }
@@ -475,7 +377,6 @@ export function bootAuth(loader: GameLoaderController): void {
     if (
       document.hidden &&
       bridge &&
-      bridge.getPlayMode() === 'online' &&
       (hasUnsyncedChanges || inFlightMutations > 0 || resyncInFlight)
     ) {
       flushBeforeOffline();
@@ -502,14 +403,12 @@ export function bootAuth(loader: GameLoaderController): void {
     </header>
     ${EMBLEM}
     <section class="auth-card" id="authCard" aria-live="polite"></section>
-    <div class="auth-offline-zone" id="authOfflineZone"></div>
   </div>
 </div>`;
   document.body.classList.add('auth-open');
   document.body.appendChild(gate);
 
   const card = gate.querySelector<HTMLElement>('#authCard')!;
-  const offlineZone = gate.querySelector<HTMLElement>('#authOfflineZone')!;
   const authLangBtn = gate.querySelector<HTMLButtonElement>('#authLangBtn')!;
 
   const chip = document.createElement('button');
@@ -572,9 +471,8 @@ export function bootAuth(loader: GameLoaderController): void {
   }
 
   function paintChip(): void {
-    const isOnline = bridge?.getPlayMode() === 'online' && !!client.player;
-    const reconnecting =
-      bridge?.getPlayMode() === 'online' && (!!reconnectTimer || client.state !== 'open');
+    const isOnline = !!client.player;
+    const reconnecting = !!client.player && (!!reconnectTimer || client.state !== 'open');
     chip.classList.toggle('signed', isOnline);
     chip.classList.toggle('reconnecting', reconnecting);
     if (isOnline && client.player) {
@@ -584,8 +482,8 @@ export function bootAuth(loader: GameLoaderController): void {
       chip.setAttribute('aria-label', label);
       chip.title = label;
     } else {
-      chip.innerHTML = `${USER_ICON}<span>${esc(t('单机'))}</span><i class="player-dot offline" aria-hidden="true"></i>`;
-      const label = `${t('单机模式')} · ${t('点击登录在线账号')}`;
+      chip.innerHTML = `${USER_ICON}<span>${esc(t('未登录'))}</span><i class="player-dot offline" aria-hidden="true"></i>`;
+      const label = t('点击登录在线账号');
       chip.setAttribute('aria-label', label);
       chip.title = label;
     }
@@ -593,24 +491,6 @@ export function bootAuth(loader: GameLoaderController): void {
 
   function field(id: string, label: string, attrs: string): string {
     return `<label class="auth-field" for="${id}"><span class="auth-field-label">${esc(label)}</span><input id="${id}" ${attrs}></label>`;
-  }
-
-  function renderOfflineZone(): void {
-    const showOfflineBtn = view === 'login' || view === 'register' || view === 'restoring';
-    offlineZone.hidden = !showOfflineBtn;
-    if (!showOfflineBtn) {
-      offlineZone.innerHTML = '';
-      return;
-    }
-    offlineZone.innerHTML = `<div class="auth-divider" aria-hidden="true"><span>${esc(t('或'))}</span></div>
-<button type="button" class="auth-single-btn" data-act="single">
-  <span class="auth-single-icon">${OFFLINE_PACK_ICON}</span>
-  <span class="auth-single-body">
-    <b>${esc(t('单机模式'))}</b>
-    <small>${esc(t('无需联网 · 使用本地浏览器存档'))}</small>
-  </span>
-  <span class="auth-single-arrow" aria-hidden="true">${ARROW_ICON}</span>
-</button>`;
   }
 
   function updateProgressDom(ev: BootProgressEvent): void {
@@ -660,8 +540,7 @@ export function bootAuth(loader: GameLoaderController): void {
   }
 </div>`;
     } else if (view === 'account') {
-      const isOnline = bridge?.getPlayMode() === 'online' && !!client.player;
-      if (isOnline && client.player) {
+      if (client.player) {
         const name = client.player.name;
         const uid = client.player.uid;
         card.innerHTML = `<div class="auth-profile">
@@ -683,17 +562,14 @@ export function bootAuth(loader: GameLoaderController): void {
 <button type="button" class="auth-link danger" data-act="logout">${esc(t('退出登录并保存'))}</button>`;
       } else {
         card.innerHTML = `<div class="auth-profile">
-  <span class="rarity N auth-mode-badge">${esc(t('单机模式'))}</span>
   <div class="auth-avatar offline" aria-hidden="true">${USER_ICON}</div>
-  <p class="auth-name">${esc(t('本地单机存档'))}</p>
-  <p class="auth-save-hint">${esc(t('无需联网 · 使用本地浏览器存档'))}</p>
+  <p class="auth-name">${esc(t('未登录'))}</p>
 </div>
 <button type="button" class="primary auth-submit" data-act="goto-login">
   <span class="lead" aria-hidden="true">✦</span>
-  <span>${esc(t('切换在线账号'))}</span>
+  <span>${esc(t('登录在线账号'))}</span>
   <span class="arrow" aria-hidden="true">${ARROW_ICON}</span>
-</button>
-<button type="button" class="auth-link" data-act="close">${esc(t('继续单机游玩'))}</button>`;
+</button>`;
       }
     } else {
       const reg = view === 'register';
@@ -741,7 +617,6 @@ export function bootAuth(loader: GameLoaderController): void {
   </button>
 </form>`;
     }
-    renderOfflineZone();
     paintChip();
   }
 
@@ -802,27 +677,16 @@ export function bootAuth(loader: GameLoaderController): void {
   /* ---------------- 应用入场模式（若游戏未加载完则展示进度条等待） ---------------- */
   function commitEntry(readyBridge: GameRuntimeBridge, entry: PendingEntry): void {
     bindBridge(readyBridge);
-    if (entry.mode === 'offline') {
-      expectedRev = 0;
-      resyncInFlight = false;
-      resyncQueued = false;
-      readyBridge.switchToOfflineSave();
-      readyBridge.onSaveReloaded();
-      readyBridge.onAuthStateChanged();
-      hideGate();
-      return;
-    }
-
     const { res, isReconnect } = entry;
     resyncInFlight = false;
     resyncQueued = false;
-    if (isReconnect && readyBridge.getPlayMode() === 'online' && hasUnsyncedChanges) {
+    if (isReconnect && hasUnsyncedChanges) {
       // 断线短暂重连期间若玩家本地产生了新进度，立即通过全量同步重新对齐状态与 rev
-      expectedRev = res.player.rev ?? 0;
+      revQueue.setExpectedRev(res.player.rev ?? 0);
       triggerFullResync();
     } else {
       // 登录时读档：用服务端从 MongoDB 读取的存档与版本号刷新本地运行时
-      expectedRev = res.player.rev ?? 0;
+      revQueue.setExpectedRev(res.player.rev ?? 0);
       const isNewAccount = readyBridge.switchToOnlineSave(res.player.saveData);
       hasUnsyncedChanges = isNewAccount;
       readyBridge.onSaveReloaded();
@@ -865,30 +729,12 @@ export function bootAuth(loader: GameLoaderController): void {
     }
   }
 
-  /* ---------------- 模式切换与网络流程 ---------------- */
-
-  /** 进入单机模式：完全沿用本地 localStorage 存档逻辑 */
-  function enterSinglePlayerMode(): void {
-    authAttemptSeq++;
-    playSfx('nav');
-    stopReconnect();
-    clearSyncTimer();
-    hasUnsyncedChanges = false;
-    resyncInFlight = false;
-    resyncQueued = false;
-    expectedRev = 0;
-    local.set(LAST_MODE_KEY, 'offline');
-    if (client.state === 'open' && !client.player) {
-      client.close();
-    }
-    void finalizeEntry({ mode: 'offline' });
-  }
+  /* ---------------- 网络登录流程 ---------------- */
 
   /** 登录/注册/恢复凭证成功：载入云端存档并进入在线模式 */
   function applyOnlineAuth(res: AuthSuccessPayload, isReconnect = false): void {
     local.set(TOKEN_KEY, res.resumeToken);
     local.set(USER_KEY, res.username);
-    local.set(LAST_MODE_KEY, 'online');
     reconnectDelay = 1200;
     stopReconnect();
     void finalizeEntry({ mode: 'online', res, isReconnect });
@@ -958,26 +804,18 @@ export function bootAuth(loader: GameLoaderController): void {
     }
     hasUnsyncedChanges = false;
     local.set(TOKEN_KEY, null);
-    local.set(LAST_MODE_KEY, null);
-    if (bridge) {
-      bridge.switchToOfflineSave();
-      bridge.onSaveReloaded();
-      bridge.onAuthStateChanged();
-    }
+    bridge?.onAuthStateChanged();
     setBusy(false);
     showGate('login');
   }
 
   function scheduleReconnect(): void {
-    if (reconnectTimer !== null || bridge?.getPlayMode() !== 'online') return;
+    if (reconnectTimer !== null) return;
     reconnectTimer = setTimeout(async () => {
       reconnectTimer = null;
-      if (bridge?.getPlayMode() !== 'online') return;
       const token = local.get(TOKEN_KEY);
       if (!token) {
-        bridge.switchToOfflineSave();
-        bridge.onSaveReloaded();
-        bridge.onAuthStateChanged();
+        bridge?.onAuthStateChanged();
         showGate('login', t('登录已过期，请重新登录'));
         return;
       }
@@ -988,15 +826,11 @@ export function bootAuth(loader: GameLoaderController): void {
       } catch (err) {
         if (err instanceof GameClientError && err.code === 'INVALID_CREDENTIALS') {
           local.set(TOKEN_KEY, null);
-          bridge?.switchToOfflineSave();
-          bridge?.onSaveReloaded();
           bridge?.onAuthStateChanged();
           showGate('login', t('登录已过期，请重新登录'));
           return;
         }
         if (err instanceof GameClientError && err.code === 'SERVER_FULL') {
-          bridge?.switchToOfflineSave();
-          bridge?.onSaveReloaded();
           bridge?.onAuthStateChanged();
           showGate('login', messageFor(err));
           return;
@@ -1014,18 +848,14 @@ export function bootAuth(loader: GameLoaderController): void {
     clearSyncTimer();
     hasUnsyncedChanges = false;
     local.set(TOKEN_KEY, null);
-    if (bridge) {
-      bridge.switchToOfflineSave();
-      bridge.onSaveReloaded();
-      bridge.onAuthStateChanged();
-    }
+    bridge?.onAuthStateChanged();
     showGate('login', t('你的账号已在其他地方登录'));
   });
 
   client.onClose((code) => {
     paintChip();
     if (code === 4001) return; // 已被顶下线
-    if (bridge?.getPlayMode() === 'online' && local.get(TOKEN_KEY)) {
+    if (local.get(TOKEN_KEY)) {
       scheduleReconnect();
     }
   });
@@ -1033,9 +863,8 @@ export function bootAuth(loader: GameLoaderController): void {
   async function bootInitial(): Promise<void> {
     paintHeaderAndLang();
     const savedToken = local.get(TOKEN_KEY);
-    const lastMode = local.get(LAST_MODE_KEY);
-    // 若上次处于在线登录态且存有免密凭证（如在线游玩时刷新页面），自动恢复登录并与后台预加载并行执行
-    if (savedToken && lastMode === 'online') {
+    // 若存有免密凭证（如刷新页面），自动恢复登录并与后台预加载并行执行
+    if (savedToken) {
       const seq = ++authAttemptSeq;
       showGate('restoring');
       try {
@@ -1072,10 +901,6 @@ export function bootAuth(loader: GameLoaderController): void {
   gate.addEventListener('click', (ev) => {
     const target = (ev.target as HTMLElement).closest<HTMLElement>('[data-tab],[data-act]');
     if (!target) return;
-    if (target.dataset.act === 'single') {
-      enterSinglePlayerMode();
-      return;
-    }
     if (target.dataset.act === 'retry-load') {
       if (pendingEntry) void finalizeEntry(pendingEntry);
       return;

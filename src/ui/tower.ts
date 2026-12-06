@@ -1,4 +1,4 @@
-import type { TowerLeaderboardEntryDTO, TowerLeaderboardPayload } from '../../server/protocol.ts';
+import type { TowerLeaderboardEntryDTO, TowerLeaderboardPayload } from '../../shared/protocol/index.js';
 import type { PersonSnapshot } from '../types';
 import type { PvpTransport } from './gameBridge';
 import {
@@ -9,7 +9,7 @@ import {
   resolveSlotPerson,
   type BattleReport,
   type BattleTacticId,
-} from '../core/battle';
+} from '../../shared/rules/battle.js';
 import { loadCollectedPerson, save, storeSave } from '../core/save';
 import {
   advanceTowerFloor,
@@ -30,7 +30,7 @@ import {
   type TowerNode,
   type TowerRunState,
   type TowerSaveState,
-} from '../core/tower';
+} from '../../shared/rules/tower.js';
 import { portrait } from '../render/portrait';
 import { mountBattlePlayer, type BattlePlayerHandle } from './battlePlayer';
 
@@ -123,7 +123,7 @@ export function createTowerController(deps: TowerControllerDeps): TowerControlle
   function buildOfflineLeaderboard(ts: TowerSaveState): TowerLeaderboardPayload {
     const me: Omit<TowerLeaderboardEntryDTO, 'rank'> = {
       uid: -1,
-      name: '我（单机）',
+      name: '我',
       lv: save.level.lv,
       bestFloor: ts.bestFloor,
       totalWins: ts.totalWins,
@@ -222,10 +222,9 @@ export function createTowerController(deps: TowerControllerDeps): TowerControlle
     return `
       <div class="tower-panel">
         <div class="tower-section-head">
-          <h3>🏆 高塔攀登榜 ${isOnline ? '· 全服 Top 20' : '· 单机模拟榜'}</h3>
+          <h3>🏆 高塔攀登榜 · 全服 Top 20</h3>
           <button type="button" class="pvp-btn" data-tower-action="refresh-rank" ${rankLoading ? 'disabled' : ''}>${rankLoading ? '刷新中...' : '刷新'}</button>
         </div>
-        ${!isOnline ? '<p class="tower-hint" style="margin:0 0 10px">当前为单机模式；登录账号并攀登至少 1 层后即可参与全服真人排行榜。</p>' : ''}
         ${rankError ? `<div class="tower-notice" style="margin-bottom:10px">${esc(rankError)}</div>` : ''}
         ${
           data.myRank

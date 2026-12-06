@@ -18,7 +18,7 @@ import type {
   SocialSearchPayload,
   TowerLeaderboardPayload,
   WorldBroadcastPayload,
-} from '../../server/protocol.ts';
+} from '../../shared/protocol/index.js';
 import type { LangCode } from '../types';
 
 export type BootStageKey = 'bundle' | 'lang' | 'world' | 'render' | 'sync' | 'ready';
@@ -86,7 +86,6 @@ export interface GiftTransport {
 }
 
 export interface GameRuntimeBridge {
-  getPlayMode: () => 'offline' | 'online';
   serializeSave: () => Record<string, unknown>;
   setOnlineSyncHandler: (handler: ((snapshot: Record<string, unknown>) => void) | null) => void;
   setOnlineMutationHandler: (handler: ((mutation: IncrementalMutation) => void) | null) => void;
@@ -96,7 +95,6 @@ export interface GameRuntimeBridge {
   attachGiftTransport: (transport: GiftTransport) => void;
   onAuthStateChanged: () => void;
   showAnnouncement?: (announcement: AnnouncementDTO) => void;
-  switchToOfflineSave: () => void;
   switchToOnlineSave: (remoteSave: Record<string, unknown> | null | undefined) => boolean;
   onSaveReloaded: () => void;
   openLanguageDialog: () => void;

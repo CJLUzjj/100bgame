@@ -5,7 +5,7 @@ import type {
   PvpProfileDTO,
   PvpSlotCardDTO,
   PvpStatePayload,
-} from '../../server/protocol.ts';
+} from '../../shared/protocol/index.js';
 import type { PersonSnapshot, PvpRecord, PvpSlotCard } from '../types';
 import {
   autoBuildLineup,
@@ -33,7 +33,7 @@ import {
   type BattleUnitSnapshot,
   type UnitStateSnapshot,
   type WeeklyRuleMeta,
-} from '../core/battle';
+} from '../../shared/rules/battle.js';
 import { LANG } from '../core/i18n';
 import { commitSave, loadCollectedPerson, save } from '../core/save';
 import { portrait } from '../render/portrait';
@@ -1221,7 +1221,7 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
           <div class="pvp-hero-info">
             <div class="pvp-hero-rating">
               <strong>${rating}</strong>
-              <span>分段积分 · ${isOnline() ? '在线异步天梯' : '单机演练场'}</span>
+              <span>分段积分 · 在线异步天梯</span>
             </div>
             <div class="pvp-hero-stats">
               <span><b>${wins}</b> 胜</span>
@@ -1840,7 +1840,7 @@ export function createPvpController(deps: PvpControllerDeps): PvpController {
     container.innerHTML = `
       <div class="social-head">
         <h2 id="arenaTitle">${t('异步对战')}</h2>
-        <span class="pvp-mode-pill ${isOnline() ? 'on' : 'off'}">${isOnline() ? '在线异步' : '单机模式'}</span>
+        <span class="pvp-mode-pill on">在线异步</span>
       </div>
       ${noticeMsg ? `<div class="social-notice${noticeErr ? ' error' : ''}">${esc(noticeMsg)}</div>` : ''}
       <div class="pvp-tabs" role="tablist">

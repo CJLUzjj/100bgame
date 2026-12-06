@@ -6,12 +6,12 @@ import type {
   SocialListPayload,
   SocialSearchPayload,
   WorldBroadcastPayload,
-} from '../../server/protocol.ts';
+} from '../../shared/protocol/index.js';
 import type { PersonSnapshot } from '../types';
-import { loadPerson, RARITIES } from '../core/generator';
+import { loadPerson, RARITIES } from '../../shared/gen/generator.js';
 import { LANG } from '../core/i18n';
-import { number } from '../core/rng';
-import { applyWish } from '../core/wishes';
+import { number } from '../../shared/gen/rng.js';
+import { applyWish } from '../../shared/gen/wishes.js';
 import { portrait } from '../render/portrait';
 import type { SocialTransport } from './gameBridge';
 

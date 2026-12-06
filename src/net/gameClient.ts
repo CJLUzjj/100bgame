@@ -26,7 +26,7 @@ import type {
   SocialListPayload,
   SocialSearchPayload,
   WorldBroadcastPayload,
-} from '../../server/protocol.ts';
+} from '../../shared/protocol/index.js';
 
 export class GameClientError extends Error {
   constructor(

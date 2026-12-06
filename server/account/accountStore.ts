@@ -1,28 +1,10 @@
 import type { AccountDoc, MongoDatabase } from '../db/mongo.js';
+import type { AccountRecord, ResumeTokenRecord } from '../db/records.js';
 import { createLogger } from '../logger.js';
 
+export type { AccountRecord, ResumeTokenRecord };
+
 const log = createLogger('accounts');
-
-/** 持久化的账号记录（存储在 MongoDB `accounts` 集合，通过自增 `uid` 唯一标识） */
-export interface AccountRecord {
-  /** 玩家全局唯一持久化自增 ID，服务器通过 uid 索引玩家 */
-  uid: number;
-  /** 登录用户名（保留原始大小写用于展示） */
-  username: string;
-  /** 密码哈希（scrypt，详见 password.ts） */
-  passwordHash: string;
-  /** 玩家显示名字 */
-  playerName: string;
-  createdAt: number;
-  lastLoginAt: number;
-  /** 免密登录凭证（仅存 SHA-256 哈希），最多保留若干条，过期自动清理 */
-  resumeTokens?: ResumeTokenRecord[];
-}
-
-export interface ResumeTokenRecord {
-  hash: string;
-  expiresAt: number;
-}
 
 function toRecord(doc: AccountDoc): AccountRecord {
   return {

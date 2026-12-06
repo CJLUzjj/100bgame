@@ -1,23 +1,11 @@
-import type { AccountRecord } from '../account/accountStore.js';
 import type { MongoDatabase } from '../db/mongo.js';
+import type { AccountRecord, PlayerRecord } from '../db/records.js';
 import { createLogger } from '../logger.js';
 import { createEmptySaveData, Player } from './player.js';
 
-const log = createLogger('players');
+export type { PlayerRecord };
 
-/** MongoDB `players` 集合中的玩家持久化文档结构 */
-export interface PlayerRecord {
-  /** 玩家唯一自增 ID（唯一索引） */
-  uid: number;
-  /** 玩家显示名称 */
-  name: string;
-  /** 游戏完整存档（SaveData JSON 对象；新注册尚未存档时为 null） */
-  saveData: Record<string, unknown> | null;
-  /** 存档版本号（旧文档无此字段时默认为 0） */
-  rev?: number;
-  createdAt: number;
-  updatedAt: number;
-}
+const log = createLogger('players');
 
 /**
  * 玩家仓库与在线玩家索引管理器：

@@ -13,7 +13,10 @@
     "server:typecheck": "tsc -p server/tsconfig.json --noEmit",
     "server:build": "tsc -p server/tsconfig.json",
     "server:smoke": "tsx server/scripts/smokeTest.ts",
-    "hot:reload": "node scripts/hot-reload.mjs"
+    "hot:reload": "node scripts/hot-reload.mjs",
+    "test": "tsx --test tests/*.test.ts",
+    "check:arch": "node scripts/check-boundaries.mjs",
+    "check": "npm run typecheck && npm run server:typecheck && npm run check:arch && npm test"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",

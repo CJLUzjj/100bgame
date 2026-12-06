@@ -1,6 +1,6 @@
 import type { PersonAttributeList } from '../types';
-import { RARITIES } from '../core/generator';
-import { TOTAL } from '../core/rng';
+import { RARITIES } from '../../shared/gen/generator.js';
+import { TOTAL } from '../../shared/gen/rng.js';
 
 export const exceededPercent = (rank: number): string => (((TOTAL - rank) * 100) / TOTAL).toFixed(2);
 

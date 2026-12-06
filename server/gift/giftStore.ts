@@ -3,10 +3,10 @@ import type { GiftTransferDoc, MongoDatabase } from '../db/mongo.js';
 import { createLogger } from '../logger.js';
 import type { Player } from '../player/player.js';
 import type { PlayerStore } from '../player/playerStore.js';
-import { loadPerson } from '../../src/core/generator.js';
+import { loadPerson } from '../../shared/gen/generator.js';
 import { applyExpForTiers, checkAndUnlockTrophies, ensureChests, ensureCodex, ensureLevel, ensureTrophy } from '../game/authority.js';
+import type { Notifier } from '../infra/notifier.js';
 import type { GiftTransferDTO, LevelDTO, TrophyUnlockItemDTO } from '../protocol.js';
-import type { SessionManager } from '../session.js';
 
 const log = createLogger('gift');
 
@@ -149,7 +149,7 @@ export class GiftStore {
   constructor(
     private readonly mongo: MongoDatabase,
     private readonly players: PlayerStore,
-    private readonly sessions: SessionManager,
+    private readonly notifier: Notifier,
     private readonly expireMs: number,
   ) {}
 
@@ -455,13 +455,10 @@ export class GiftStore {
     );
 
     // 若原赠送者在线，实时推送已被领取事件
-    const senderSession = this.sessions.getByUid(claimed.senderUid);
-    if (senderSession && senderSession.isOpen) {
-      senderSession.send('gift.event', {
-        kind: 'claimed',
-        transfer: dto,
-      });
-    }
+    this.notifier.notifyUser(claimed.senderUid, 'gift.event', {
+      kind: 'claimed',
+      transfer: dto,
+    });
 
     return {
       ok: true,
@@ -557,15 +554,12 @@ export class GiftStore {
         `gift returned on expiry: code=${updated.code} card=${updated.cardKey} to uid=${updated.senderUid} (online=${res.online}, rev=${res.rev})`,
       );
       if (res.online) {
-        const senderSession = this.sessions.getByUid(updated.senderUid);
-        if (senderSession && senderSession.isOpen) {
-          senderSession.send('gift.event', {
-            kind: 'returned',
-            transfer: dto,
-            rev: res.rev,
-            updatedAt: res.updatedAt,
-          });
-        }
+        this.notifier.notifyUser(updated.senderUid, 'gift.event', {
+          kind: 'returned',
+          transfer: dto,
+          rev: res.rev,
+          updatedAt: res.updatedAt,
+        });
       }
       return true;
     } catch (err) {

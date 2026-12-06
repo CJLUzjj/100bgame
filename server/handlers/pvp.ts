@@ -1,3 +1,9 @@
+import {
+  ARENA_BUDGET,
+  calcRatingDelta,
+  simulateBattle,
+  type BattleTacticId,
+} from '../../shared/rules/battle.js';
 import { computeLineupTotalCost } from '../game/authority.js';
 import type { PvpSlotCardDTO } from '../protocol.js';
 import type { Handler } from '../router.js';
@@ -87,7 +93,7 @@ export const handlePvpOpponent: Handler<'pvp.opponent'> = async (ctx, session, p
   session.send('pvp.opponent.ok', { opponent }, reqId);
 };
 
-/** 客户端权威上报战斗结果 */
+/** 服务端按种子重放校验异步 PvP 对战结果 */
 export const handlePvpReport: Handler<'pvp.report'> = async (ctx, session, payload, reqId) => {
   const player = session.player!;
   const myLineup = sanitizeLineup(payload.myLineup);
@@ -96,8 +102,13 @@ export const handlePvpReport: Handler<'pvp.report'> = async (ctx, session, paylo
     session.sendError('INVALID_INPUT', 'invalid lineups', reqId);
     return;
   }
-  if (payload.result !== 'win' && payload.result !== 'loss' && payload.result !== 'draw') {
-    session.sendError('INVALID_INPUT', 'invalid battle result', reqId);
+  const owned = new Set(Array.isArray(player.saveData?.keys) ? (player.saveData.keys as string[]) : []);
+  if (myLineup.some((c) => !owned.has(c.key))) {
+    session.sendError('INVALID_INPUT', 'unowned card in lineup', reqId);
+    return;
+  }
+  if (computeLineupTotalCost(myLineup) > ARENA_BUDGET) {
+    session.sendError('INVALID_INPUT', 'lineup exceeds budget', reqId);
     return;
   }
   const opponentUid =
@@ -114,14 +125,6 @@ export const handlePvpReport: Handler<'pvp.report'> = async (ctx, session, paylo
       : 1000;
   const seed =
     typeof payload.seed === 'number' && Number.isSafeInteger(payload.seed) ? payload.seed : 1;
-  const attackerDelta =
-    typeof payload.attackerDelta === 'number' && Number.isFinite(payload.attackerDelta)
-      ? Math.round(payload.attackerDelta)
-      : 0;
-  const rounds =
-    typeof payload.rounds === 'number' && Number.isSafeInteger(payload.rounds) && payload.rounds > 0
-      ? payload.rounds
-      : 1;
 
   const tacticId =
     typeof payload.tacticId === 'string' && /^[a-z0-9_-]{1,32}$/i.test(payload.tacticId)
@@ -132,6 +135,20 @@ export const handlePvpReport: Handler<'pvp.report'> = async (ctx, session, paylo
       ? payload.weekRuleId
       : undefined;
 
+  const isFriendMatch = payload.isFriendMatch === true;
+  const report = simulateBattle(myLineup, opponentLineup, seed, undefined, undefined, {
+    ...(tacticId ? { tacticId: tacticId as BattleTacticId } : {}),
+    ...(weekRuleId ? { weekRuleId } : {}),
+  });
+  const result: 'win' | 'loss' | 'draw' =
+    report.winner === 'A' ? 'win' : report.winner === 'B' ? 'loss' : 'draw';
+  const mySavePvp = player.saveData?.pvp as { rating?: unknown } | undefined;
+  const myRating =
+    typeof mySavePvp?.rating === 'number' && Number.isSafeInteger(mySavePvp.rating)
+      ? mySavePvp.rating
+      : 1000;
+  const attackerDelta = isFriendMatch ? 0 : calcRatingDelta(myRating, opponentRating, result);
+
   const res = await ctx.pvp.recordBattleReport(player, {
     opponentUid,
     opponentName,
@@ -139,10 +156,10 @@ export const handlePvpReport: Handler<'pvp.report'> = async (ctx, session, paylo
     seed,
     myLineup,
     opponentLineup,
-    result: payload.result,
+    result,
     attackerDelta,
-    rounds,
-    isFriendMatch: payload.isFriendMatch === true,
+    rounds: report.rounds,
+    isFriendMatch,
     ...(tacticId ? { tacticId } : {}),
     ...(weekRuleId ? { weekRuleId } : {}),
   });

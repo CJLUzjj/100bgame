@@ -1,5 +1,5 @@
 import type { PersonSnapshot } from '../types';
-import { CHIANG_ID, randomFor } from '../core/rng';
+import { CHIANG_ID, randomFor } from '../../shared/gen/rng.js';
 import { cachePut, mobileRender, motion } from './art';
 
 export const PX_W = 84;

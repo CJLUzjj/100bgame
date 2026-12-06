@@ -1,4 +1,8 @@
-import { save } from '../core/save';
+let soundEnabled = true;
+
+export function setSoundEnabled(on: boolean): void {
+  soundEnabled = on;
+}
 import { mobileRender } from './art';
 
 let AC: AudioContext | null = null;
@@ -60,14 +64,14 @@ export function resetAudioContext(): void {
 }
 
 export function resumeAudioContext(): void {
-  if (!save.sound || !AC || document.hidden || AC.state === 'closed' || AC.state === 'running') return;
+  if (!soundEnabled || !AC || document.hidden || AC.state === 'closed' || AC.state === 'running') return;
   try {
     AC.resume().catch(() => {});
   } catch {}
 }
 
 export function audio(): AudioContext | null {
-  if (!save.sound || document.hidden) return null;
+  if (!soundEnabled || document.hidden) return null;
   if (AC?.state === 'closed') resetAudioContext();
   try {
     if (!AC) {
@@ -625,11 +629,11 @@ export function tearStop(): void {
 }
 
 export function onAudioForeground(): void {
-  if (!document.hidden && save.sound) resumeAudioContext();
+  if (!document.hidden && soundEnabled) resumeAudioContext();
 }
 
 export function onAudioGesture(event: Event): void {
-  if (!event.isTrusted || !save.sound || document.hidden) return;
+  if (!event.isTrusted || !soundEnabled || document.hidden) return;
   if (audioRebuildAfterReturn) {
     audioRebuildAfterReturn = false;
     if (AC) resetAudioContext();

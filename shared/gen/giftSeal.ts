@@ -1,7 +1,7 @@
-import type { GiftDecodedCard } from '../types';
-import { ATTRIBUTES, RARITIES } from './generator';
-import { TOTAL } from './rng';
-import { WISH_BY_ID } from './wishes';
+import type { GiftDecodedCard } from '../types.js';
+import { ATTRIBUTES, RARITIES } from './generator.js';
+import { TOTAL } from './rng.js';
+import { WISH_BY_ID } from './wishes.js';
 
 export const PX_W = 84;
 export const PX_H = 44;

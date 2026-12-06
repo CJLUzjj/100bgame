@@ -1,6 +1,6 @@
 import type { LevelState, PersonSnapshot, TrophyComputedStats, TrophyState, TrophyTrack } from '../types';
-import { ATTRIBUTES, loadPerson } from './generator';
-import { packCards, packKind } from './packs';
+import { ATTRIBUTES, loadPerson } from '../../shared/gen/generator.js';
+import { packCards, packKind } from '../../shared/gen/packs.js';
 import { dayKey, save } from './save';
 
 export const TROPHY_GRADES: [string, string][] = [

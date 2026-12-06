@@ -1,8 +1,7 @@
 import { MongoClient, type Collection, type Db } from 'mongodb';
-import type { AccountRecord } from '../account/accountStore.js';
 import { redactMongoUri } from '../config.js';
 import { createLogger } from '../logger.js';
-import type { PlayerRecord } from '../player/playerStore.js';
+import type { AccountRecord, PlayerRecord } from './records.js';
 
 const log = createLogger('mongo');
 

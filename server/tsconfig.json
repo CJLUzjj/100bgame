@@ -18,17 +18,7 @@
   },
   "include": [
     "./**/*.ts",
-    "../src/types.ts",
-    "../src/core/rng.ts",
-    "../src/core/historicalBase.ts",
-    "../src/core/names.ts",
-    "../src/core/wishes.ts",
-    "../src/core/generator.ts",
-    "../src/core/packs.ts",
-    "../src/data/editorialTalents.ts",
-    "../src/data/historicalData.ts",
-    "../src/data/nameData.ts",
-    "../src/data/reservesData.ts",
-    "../src/data/worldData.ts"
+    "../shared/**/*.ts",
+    "../src/types.ts"
   ]
 }

@@ -46,7 +46,7 @@ export default defineConfig({
         manualChunks(id) {
           const i18nMatch = id.match(/\/src\/data\/i18n\/([^/]+)\.ts$/);
           if (i18nMatch) return `i18n-${i18nMatch[1]}`;
-          if (id.includes('/src/data/')) return 'world-data';
+          if (id.includes('/src/data/') || id.includes('/shared/data/')) return 'world-data';
         },
       },
     },

@@ -1,6 +1,6 @@
 import type { PersonSnapshot } from '../types';
-import { RARITIES } from '../core/generator';
-import { randomFor } from '../core/rng';
+import { RARITIES } from '../../shared/gen/generator.js';
+import { randomFor } from '../../shared/gen/rng.js';
 import { byId, mobileRender, motion, renderDpr, rgba, TAU } from './art';
 import { sfx } from './audio';
 import { MOUTH_COLORS } from './packArt';

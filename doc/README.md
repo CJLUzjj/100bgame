@@ -39,19 +39,27 @@ card_game/
 │   ├── rendering-and-ui.md         # WebGL/像素画/音效渲染与 UI 状态机文档
 │   └── server.md                   # WebSocket 服务器、MongoDB 存储与通信协议文档
 ├── server/                         # 游戏服务器（Node.js + ws + MongoDB，独立 tsconfig）
-│   ├── index.ts                    # 入口：连接 MongoDB、HTTP + WebSocket 服务、路由注册、心跳与优雅关闭
+│   ├── index.ts                    # 入口：连接 MongoDB、HTTP + WebSocket 服务、热更接口、心跳与优雅关闭
+│   ├── hotEntry.ts                 # 可热更新业务层入口（路由表、handlers、stores、GM 服务挂载）
 │   ├── config.json                 # 服务端默认配置文件（MongoDB 地址/端口、监听端口、心跳等）
 │   ├── config.ts / logger.ts       # 配置加载器（配置文件 + 环境变量覆盖） / 作用域日志
 │   ├── protocol.ts                 # 前后端共享的消息协议类型定义
 │   ├── session.ts / router.ts      # 会话与按 uid 单点登录管理 / 消息路由与鉴权
 │   ├── db/mongo.ts                 # MongoDB 连接管理、索引初始化与 counters 自增 uid 生成器
-│   ├── handlers/                   # 消息处理器（session.ping、auth.*、player.sync）
+│   ├── game/authority.ts           # 服务端权威核心引擎（开包、保底、宝箱、市场、奖杯、Cost）
+│   ├── gm/                         # 8864 端口 GM 管理后台与公告/下榜存储
+│   ├── handlers/                   # 消息处理器（session、auth、player、gift、pvp、social）
 │   ├── account/                    # MongoDB 账号仓库、注册/登录/Token 轮换服务、scrypt 密码哈希
 │   ├── player/                     # Player 运行时对象与 MongoDB 玩家存档仓库（读档/下线串行写盘）
+│   ├── gift/ / pvp/ / social/      # 礼物暂存、异步 PvP 竞技场与好友/播报存储
 │   ├── scripts/smokeTest.ts        # 端到端冒烟测试
 │   └── tsconfig.json               # 服务器独立 TypeScript 配置（NodeNext）
+├── scripts/
+│   ├── hot-reload.mjs              # 零重启前后端热更新脚本
+│   └── check-boundaries.mjs        # 架构边界与文件体积检查脚本
+├── tests/                          # 单元测试与前后端规则一致性校验（node:test + tsx）
 └── src/
-    ├── main.ts                     # 应用唯一入口：加载全局样式并调用 bootApp()
+    ├── main.ts                     # 应用唯一入口：加载全局样式并调用 bootAuth()
     ├── types.ts                    # 全局 TypeScript 接口与联合类型定义
     ├── data/                       # 静态只读数据字典层
     │   ├── nameData.ts             # 多文化姓名词表、拉丁转写表、简繁转换字典
@@ -59,8 +67,8 @@ card_game/
     │   ├── editorialTalents.ts     # 天赋/技能词条、历史名人专属画像与年代校订表
     │   ├── worldData.ts            # 人口纪元曲线、区域权重、现代国家与历史朝代时间线
     │   ├── reservesData.ts         # 1000亿人口属性分位表、寿命生存参数与高稀有度储备槽位
-    │   └── i18nData.ts             # 17 种语言的静态词条、正则句式模板与心愿翻译映射
-    ├── core/                       # 纯逻辑与状态管理层（无重度 DOM 耦合）
+    │   └── i18n/*.ts               # 按语言拆分的 17 语种静态翻译语料（动态按需加载）
+    ├── core/                       # 核心逻辑与状态管理层
     │   ├── rng.ts                  # 确定性伪随机数 randomFor、常量与日期/数字格式化工具
     │   ├── historicalBase.ts       # 活跃历史名人表过滤、按 ID 索引与名人抽卡权重计算
     │   ├── names.ts                # 各文化圈普通人姓名拼装、拉丁语系识别与简繁转换逻辑
@@ -70,6 +78,9 @@ card_game/
     │   ├── save.ts                 # 单机 localStorage / 在线云存档双模式读写、集市刷新、保底与定制卡包
     │   ├── giftSeal.ts             # 16 轮 Feistel 密码 + MAC 签名（125 bit <-> 25位分享码）
     │   ├── trophies.ts             # 45 条轨道 / 204 座奖杯进度统计、SVG 奖杯图标与连胜记录
+    │   ├── battle.ts               # PvP 战斗模拟与 Cost 计算
+    │   ├── tower.ts                # 时空之塔关卡生成与战斗状态
+    │   ├── langMeta.ts             # 17 语言元数据与字体/方向配置
     │   └── i18n.ts                 # 语言检测、tr() 翻译管线与 MutationObserver 实时 DOM 翻译
     ├── render/                     # 程序化图形与音频引擎层
     │   ├── art.ts                  # 颜色混合、LRU 缓存、DPR 预算与程序化纸张肌理生成
@@ -82,12 +93,15 @@ card_game/
     ├── ui/                         # 界面控制器与视图模板层
     │   ├── icons.ts                # 全局单色图标与底部导航彩色 SVG 图标注入
     │   ├── radar.ts                # 六维属性 SVG 雷达图（自适应超百上限与点击排名热区）
+    │   ├── gameBridge.ts           # 主控与社交/PvP/爬塔子控制器的桥接接口定义
     │   ├── auth.ts                 # 登录/注册/单机入口界面、免密恢复、断线重连与云存档同步调度
+    │   ├── pvp.ts / tower.ts / social.ts / battlePlayer.ts # 竞技场、时空之塔、社交展柜与战斗回放控制器
     │   └── app.ts                  # 主状态机：手势撕包、卡堆滑动、图鉴、市场、等级宝箱、礼物与弹窗
     ├── net/                        # 网络层
     │   └── gameClient.ts           # WebSocket 客户端连接器（请求-响应配对、登录/注册/恢复与存档同步）
     └── styles/                     # 样式层
         ├── fonts.css               # @font-face 声明（映射 /fonts/Archive-*.woff）
+        ├── auth.css                # 登录/注册入口与公告弹窗样式
         └── game.css                # 完整游戏界面布局、稀有度卡框、全息扫光与关键帧动画
 ```
 
@@ -141,7 +155,7 @@ flowchart TD
 - **多入口打包**：同时构建主游戏 `index.html` 与三个静态子页 `privacy/index.html`、`contact/index.html`、`terms/index.html`。
 - **干净子路径中间件（`cleanSubpageRouting`）**：在开发服务器（`vite dev`）和预览服务器（`vite preview`）中将无后缀的 `/privacy`、`/contact`、`/terms` 请求自动重写到对应的 `/index.html`，与线上站点行为一致。
 - **手动分包（`manualChunks`）**：将体积较大的静态数据独立拆包，提升缓存命中率：
-  - `i18n-data`：17 语种静态翻译语料（`src/data/i18nData.ts`）
+  - `i18n-<lang>`：16 种非简体中文语种按需拆分的静态翻译语料（`src/data/i18n/*.ts`）
   - `world-data`：历史人物、天赋、世界地理与储备分位数据（`src/data/*` 其余模块）
   - `main`：核心业务逻辑、WebGL/像素渲染引擎与 UI 交互代码
 
@@ -170,6 +184,11 @@ npm run server:dev
 # 服务器类型检查 / 编译到 dist-server/
 npm run server:typecheck
 npm run server:build
+
+# 单元测试 / 架构边界检查 / 全量校验
+npm test
+npm run check:arch
+npm run check
 
 # 端到端冒烟测试（需 MongoDB 与服务器均已启动）
 npm run server:smoke

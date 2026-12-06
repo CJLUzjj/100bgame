@@ -1,4 +1,4 @@
-import type { PersonSnapshot, PvpSlotCard } from '../types';
+import type { PersonSnapshot, PvpSlotCard } from '../types.js';
 import {
   ABILITIES,
   GIFT_BLOCKS,
@@ -9,10 +9,10 @@ import {
   personKey,
   RARITIES,
   snapshot,
-} from './generator';
-import { dramaScore, giftId } from './packs';
-import { clamp, randomFor, TOTAL } from './rng';
-import { applyWish } from './wishes';
+} from '../gen/generator.js';
+import { dramaScore, giftId } from '../gen/packs.js';
+import { clamp, randomFor, TOTAL } from '../gen/rng.js';
+import { applyWish } from '../gen/wishes.js';
 
 export const ARENA_BUDGET = 600;
 export const MAX_LINEUP_SLOTS = 5;

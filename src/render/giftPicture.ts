@@ -1,6 +1,6 @@
 import type { PersonSnapshot } from '../types';
-import { RARITIES } from '../core/generator';
-import { giftSeal } from '../core/giftSeal';
+import { RARITIES } from '../../shared/gen/generator.js';
+import { giftSeal } from '../../shared/gen/giftSeal.js';
 import { pxBuild, pxPaint } from './portrait';
 
 export const GIFT_W = 600;

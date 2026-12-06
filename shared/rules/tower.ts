@@ -1,18 +1,14 @@
 import type {
-  PersonSnapshot,
   PvpSlotCard,
-  TowerEventChoice,
   TowerEventDef,
   TowerNode,
-  TowerNodeType,
-  TowerPhase,
   TowerRelicDef,
   TowerRewardChoice,
   TowerRosterUnit,
   TowerRunState,
   TowerSaveState,
   TowerShopItem,
-} from '../types';
+} from '../types.js';
 import {
   autoBuildLineup,
   cardCost,
@@ -27,7 +23,7 @@ import {
   type SideModifier,
   type UnitBattleMod,
   type WeeklyRuleId,
-} from './battle';
+} from './battle.js';
 import {
   ABILITIES,
   GIFT_BLOCKS,
@@ -36,9 +32,9 @@ import {
   identityOf,
   personKey,
   snapshot,
-} from './generator';
-import { giftId } from './packs';
-import { clamp, randomFor, TOTAL } from './rng';
+} from '../gen/generator.js';
+import { giftId } from '../gen/packs.js';
+import { clamp, randomFor, TOTAL } from '../gen/rng.js';
 
 export type {
   TowerEventChoice,
@@ -52,7 +48,7 @@ export type {
   TowerRunState,
   TowerSaveState,
   TowerShopItem,
-} from '../types';
+} from '../types.js';
 
 export const TOWER_START_BUDGET = 380;
 export const TOWER_MAX_ROSTER = 10;

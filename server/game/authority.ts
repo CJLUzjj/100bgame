@@ -1,4 +1,4 @@
-import { HISTORICAL_ROWS } from '../../src/core/historicalBase.js';
+import { HISTORICAL_ROWS } from '../../shared/gen/historicalBase.js';
 import {
   drawPerson,
   GIFT_BLOCKS,
@@ -8,8 +8,7 @@ import {
   nationOf,
   personKey,
   snapshot,
-} from '../../src/core/generator.js';
-import { latinNameLanguage, NAME_POOLS } from '../../src/core/names.js';
+} from '../../shared/gen/generator.js';
 import {
   advanceDrama,
   BASE_CARD_WEIGHTS,
@@ -19,25 +18,44 @@ import {
   drawPityUR,
   giftId,
   LEVEL_CELLS,
-  LEVEL_CHARGE,
-  LEVEL_REFERENCE,
   NAME_PACK_WEIGHTS,
-  PACK_KINDS,
   packCards,
   packKind,
   rollCardTier,
   validKey,
-} from '../../src/core/packs.js';
-import { pick, randomFor, TOTAL, weighted } from '../../src/core/rng.js';
-import { availableWish, applyWish, RECENT_WISH_LIMIT, rememberWish } from '../../src/core/wishes.js';
-import { NAME_LANGS } from '../../src/data/nameData.js';
+} from '../../shared/gen/packs.js';
+import { TOTAL } from '../../shared/gen/rng.js';
+import { availableWish, applyWish, RECENT_WISH_LIMIT, rememberWish } from '../../shared/gen/wishes.js';
+import { freshSave } from '../../shared/model/fresh.js';
+import {
+  advanceUrPityAndProgress,
+  applyExpForTiers as applyExpForTiersRule,
+  applyPityAfterPack as applyPityAfterPackRule,
+  BASE_CD,
+  BASE_GIFT,
+  BASE_GIFT_N,
+  BASE_START,
+  checkAndUnlockTrophiesForSave,
+  computeCardCost,
+  computeLineupTotalCost,
+  dayKey,
+  FAMOUS_BY_NAME,
+  goldNeed,
+  MARKET_FREE,
+  nameProfiles,
+  pastLifeForName,
+  pityWeights as pityWeightsRule,
+  restockMarket,
+  rollChestPack,
+  SHELF_INTERVAL,
+  urPityWeights as urPityWeightsRule,
+} from '../../shared/rules/index.js';
 import type {
   DramaState,
   Identity,
   PackFilter,
   PersonSnapshot,
-  ShelfCategory,
-} from '../../src/types.js';
+} from '../../shared/types.js';
 import type {
   DramaDTO,
   LevelDTO,
@@ -47,37 +65,20 @@ import type {
   PendingCardRefDTO,
   PendingPackDTO,
   PityDTO,
-  PvpSlotCardDTO,
   TrophySnapshotDTO,
   TrophyUnlockItemDTO,
-} from '../protocol.js';
+} from '../../shared/protocol/index.js';
 
-export const BASE_START = 10;
-export const BASE_GIFT = 'base:1';
-export const BASE_GIFT_N = 5;
-export const BASE_CD = 5 * 60 * 1000;
-export const MARKET_FREE = 'goldFamous:1';
-export const SHELF_INTERVAL = 15 * 60 * 1000;
-
-const SHELF_WEIGHTS: [number, ShelfCategory][] = [
-  [30, 'normal'],
-  [12, 'blue'],
-  [6, 'purple'],
-  [2, 'gold'],
-];
-
-const CHEST_ODDS: [string, number][] = [
-  ['base', 35],
-  ['normal', 35],
-  ['blue', 20],
-  ['purple', 5],
-  ['gold', 5],
-];
-
-const TROPHY_ERAS = [-1000, 500, 1500, 1900];
-
-const dayKey = (d: Date = new Date()): string =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+export {
+  BASE_CD,
+  BASE_GIFT,
+  BASE_GIFT_N,
+  BASE_START,
+  computeCardCost,
+  computeLineupTotalCost,
+  MARKET_FREE,
+  SHELF_INTERVAL,
+};
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v);
@@ -185,338 +186,51 @@ function ensureUrPity(save: Record<string, unknown>): number {
 }
 
 export function createFreshServerSave(initSettings?: { guideSeen?: boolean; sound?: boolean }): Record<string, unknown> {
-  return {
-    keys: [],
-    favorites: [],
-    pending: null,
-    draws: 0,
-    sound: typeof initSettings?.sound === 'boolean' ? initSettings.sound : true,
-    guideSeen: typeof initSettings?.guideSeen === 'boolean' ? initSettings.guideSeen : false,
-    drama: dramaState(),
-    packs: { 'base:1': BASE_START },
-    baseLimited: true,
-    chests: 0,
-    pity: { off: false, boost: 0 },
-    pitySR: { off: false, boost: 0 },
-    urPity: 0,
-    currentPack: 'base:1',
-    market: null,
-    wishHistory: [],
-    cardWishes: {},
-    gifted: [],
-    pastLives: {},
-    nameOverrides: {},
-    freeUsed: [],
-    giftDay: null,
-    trophy: { seen: {}, n: {}, kinds: [], day: '' },
-    level: { lv: 1, charge: 0, tints: [] },
-    parked: {},
-    pvp: {
-      rating: 1000,
-      wins: 0,
-      losses: 0,
-      streak: 0,
-      bestRating: 1000,
-      attackLineup: [],
-      defenseLineup: [],
-      history: [],
-    },
-    tower: {
-      bestFloor: 0,
-      totalRuns: 0,
-      totalWins: 0,
-      bossesDefeated: 0,
-      activeRun: null,
-    },
-  };
+  const save = freshSave(initSettings) as unknown as Record<string, unknown>;
+  save.trophy = { seen: {}, n: {}, kinds: [], day: '' };
+  return save;
 }
 
 export function applyExpForTiers(save: Record<string, unknown>, tiers: number[]): void {
   const L = ensureLevel(save);
-  let chests = ensureChests(save);
-  const up = () => {
-    L.charge = 0;
-    L.lv++;
-    L.tints = [];
-    chests++;
-  };
-  for (const tier of tiers) {
-    for (let n = LEVEL_CHARGE[tier] ?? 0; n > 0; n--) {
-      if (L.charge >= LEVEL_CELLS) up();
-      L.charge++;
-      L.tints.push(tier);
-    }
-    if (L.charge >= LEVEL_CELLS) up();
-  }
-  save.level = L;
-  save.chests = chests;
-}
-
-export function computeCardCost(key: string): number {
-  const p = loadPerson(key);
-  const base = Math.max(20, Math.round(p.score));
-  return p.age < 72 ? Math.max(20, Math.round(base * 0.65)) : base;
-}
-
-export function computeLineupTotalCost(lineup: PvpSlotCardDTO[]): number {
-  let sum = 0;
-  for (const slot of lineup) {
-    try {
-      sum += computeCardCost(slot.key);
-    } catch {
-      /* ignore */
-    }
-  }
-  return sum;
+  const chests = ensureChests(save);
+  const res = applyExpForTiersRule(L, chests, tiers);
+  save.level = res.level;
+  save.chests = res.chests;
 }
 
 /* ===================== 奖杯权威结算 ===================== */
 
-interface TrophyTrackDef {
-  id: string;
-  steps: [number, number][];
-  retired?: boolean;
-  value: (ctx: {
-    save: Record<string, unknown>;
-    trophy: TrophySnapshotDTO;
-    level: LevelDTO;
-    stats: {
-      tiers: number[];
-      attr: number[];
-      old: number;
-      now: number;
-      elders: number;
-      century: number;
-      babies: number;
-      gifted: number;
-      genius: number;
-      peak: number;
-      hex: number;
-      places: number;
-      placeMax: number;
-      eraMin: number;
-      roles: number;
-      talents: number;
-      total: number;
-    };
-  }) => number;
-}
-
-const TW = 0;
-const TB = 1;
-const TP = 2;
-const TO = 3;
-const TX = 4;
-
-const attrTrack = (id: string, i: number, steps: [number, number][]): TrophyTrackDef => ({
-  id,
-  steps,
-  value: ({ stats }) => stats.attr[i]!,
-});
-
-const TROPHY_TRACK_DEFS: TrophyTrackDef[] = [
-  { id: 'open', steps: [[50, TW], [300, TB], [1000, TP], [2500, TO], [3600, TX]], value: ({ save }) => (typeof save.draws === 'number' ? save.draws : 0) },
-  { id: 'cards', steps: [[50, TW], [300, TB], [1000, TP], [2500, TO], [3600, TX]], value: ({ save }) => ensureCodex(save).length },
-  { id: 'level', steps: [[10, TW], [30, TB], [80, TP], [110, TO], [160, TX]], value: ({ level }) => level.lv },
-  { id: 'r', steps: [[10, TW], [100, TB], [300, TP], [800, TO], [1200, TX]], value: ({ stats }) => stats.tiers[1]! },
-  { id: 'sr', steps: [[1, TW], [20, TB], [80, TP], [250, TO], [350, TX]], value: ({ stats }) => stats.tiers[2]! },
-  { id: 'ssr', steps: [[1, TB], [5, TP], [15, TO], [25, TX]], value: ({ stats }) => stats.tiers[3]! },
-  { id: 'ur', steps: [[1, TP], [3, TO], [6, TX]], value: ({ stats }) => stats.tiers[4]! },
-  { id: 'rainbow', steps: [[5, TP]], value: ({ stats }) => stats.tiers.filter(Boolean).length },
-  { id: 'places', steps: [[20, TW], [40, TB], [55, TP], [63, TO], [66, TX]], value: ({ stats }) => stats.places },
-  { id: 'home', steps: [[30, TW], [100, TB], [250, TP], [450, TO], [500, TX]], value: ({ stats }) => stats.placeMax },
-  { id: 'eras', steps: [[10, TW], [50, TB], [150, TP], [350, TO], [480, TX]], value: ({ stats }) => stats.eraMin },
-  { id: 'old', steps: [[10, TW], [50, TB], [150, TP], [400, TO], [480, TX]], value: ({ stats }) => stats.old },
-  { id: 'now', steps: [[10, TW], [40, TB], [120, TP], [300, TO], [350, TX]], value: ({ stats }) => stats.now },
-  { id: 'roles', steps: [[40, TW], [80, TB], [110, TP], [135, TO], [145, TX]], value: ({ stats }) => stats.roles },
-  { id: 'elders', steps: [[5, TW], [20, TB], [60, TP], [150, TO], [180, TX]], value: ({ stats }) => stats.elders },
-  { id: 'century', steps: [[1, TP], [3, TO], [5, TX]], value: ({ stats }) => stats.century },
-  { id: 'babies', steps: [[30, TW], [150, TB], [500, TP], [1200, TO], [1500, TX]], value: ({ stats }) => stats.babies },
-  { id: 'talents', steps: [[60, TW], [120, TB], [170, TP], [200, TO], [212, TX]], value: ({ stats }) => stats.talents },
-  { id: 'gifted', steps: [[10, TW], [60, TB], [250, TP], [700, TO], [900, TX]], value: ({ stats }) => stats.gifted },
-  { id: 'genius', steps: [[1, TB], [5, TP], [12, TO], [15, TX]], value: ({ stats }) => stats.genius },
-  { id: 'peak', steps: [[1, TB], [10, TP], [40, TO], [60, TX]], value: ({ stats }) => stats.peak },
-  { id: 'hex', steps: [[1, TB], [10, TP], [40, TO], [70, TX]], value: ({ stats }) => stats.hex },
-  attrTrack('body', 0, [[20, TW], [100, TB], [300, TP], [800, TO], [1200, TX]]),
-  attrTrack('mind', 1, [[20, TW], [100, TB], [300, TP], [800, TO], [1200, TX]]),
-  attrTrack('joy', 2, [[20, TW], [100, TB], [250, TP], [700, TO], [960, TX]]),
-  attrTrack('fame', 3, [[1, TB], [3, TP], [8, TO], [12, TX]]),
-  attrTrack('looks', 4, [[10, TW], [60, TB], [200, TP], [500, TO], [720, TX]]),
-  attrTrack('luck', 5, [[5, TW], [20, TB], [60, TP], [150, TO], [210, TX]]),
-  { id: 'kinds', steps: [[3, TW], [10, TB], [25, TP], [40, TO], [55, TX]], value: ({ trophy }) => trophy.kinds.length },
-  { id: 'ten', steps: [[1, TB], [5, TP], [20, TO], [30, TX]], value: ({ trophy }) => trophy.n.ten ?? 0 },
-  { id: 'gold', steps: [[1, TW], [5, TB], [15, TP], [30, TO], [36, TX]], value: ({ trophy }) => trophy.n.gold ?? 0 },
-  { id: 'blue', steps: [[3, TW], [15, TB], [50, TP], [120, TO], [150, TX]], value: ({ trophy }) => trophy.n.blue ?? 0 },
-  { id: 'twin', steps: [[1, TB], [5, TP], [15, TO], [24, TX]], value: ({ trophy }) => trophy.n.twin ?? 0 },
-  { id: 'hot', steps: [[3, TW], [5, TB], [7, TP], [9, TO], [10, TX]], value: ({ trophy }) => trophy.n.hotMax ?? 0 },
-  { id: 'dry', steps: [[8, TB], [12, TP], [15, TO], [16, TX]], value: ({ trophy }) => trophy.n.dryMax ?? 0 },
-  { id: 'night', steps: [[1, TB], [20, TP], [60, TO], [90, TX]], value: ({ trophy }) => trophy.n.night ?? 0 },
-  { id: 'dawn', steps: [[1, TB], [20, TP], [60, TO], [90, TX]], value: ({ trophy }) => trophy.n.dawn ?? 0 },
-  { id: 'streak', steps: [[2, TW], [4, TB], [7, TP], [14, TO], [20, TX]], value: ({ trophy }) => trophy.n.streak ?? 0 },
-  { id: 'market', steps: [[10, TW], [40, TB], [100, TP], [250, TO], [300, TX]], value: ({ trophy }) => trophy.n.market ?? 0 },
-  { id: 'refresh', retired: true, steps: [[5, TW], [20, TB], [60, TP], [150, TO], [180, TX]], value: ({ trophy }) => trophy.n.refresh ?? 0 },
-  { id: 'past', steps: [[1, TB], [5, TP], [15, TO], [24, TX]], value: ({ save }) => (isPlainObject(save.pastLives) ? Object.keys(save.pastLives).length : 0) },
-  { id: 'namesake', steps: [[1, TB], [5, TP], [15, TO], [24, TX]], value: ({ save }) => (isPlainObject(save.nameOverrides) ? Object.keys(save.nameOverrides).length : 0) },
-  { id: 'fav', steps: [[5, TW], [20, TB], [50, TP], [100, TO], [120, TX]], value: ({ save }) => (Array.isArray(save.favorites) ? save.favorites.length : 0) },
-  { id: 'shares', steps: [[1, TW], [5, TB], [20, TP], [50, TO], [60, TX]], value: ({ trophy }) => trophy.n.shares ?? 0 },
-  { id: 'gifts', steps: [[1, TB], [5, TP], [15, TO], [24, TX]], value: ({ trophy }) => trophy.n.gifts ?? 0 },
-  { id: 'ads', retired: true, steps: [[3, TW], [10, TB], [30, TP], [80, TO], [120, TX]], value: ({ trophy }) => trophy.n.ads ?? 0 },
-  { id: 'total', steps: [[20, TW], [50, TB], [90, TP], [140, TO], [190, TX]], value: ({ stats }) => stats.total },
-];
-
 export function checkAndUnlockTrophies(save: Record<string, unknown>): TrophyUnlockItemDTO[] {
-  const keys = ensureCodex(save);
-  const stats = {
-    tiers: [0, 0, 0, 0, 0],
-    attr: [0, 0, 0, 0, 0, 0],
-    old: 0,
-    now: 0,
-    elders: 0,
-    century: 0,
-    babies: 0,
-    gifted: 0,
-    genius: 0,
-    peak: 0,
-    hex: 0,
-    places: 0,
-    placeMax: 0,
-    eraMin: 0,
-    roles: 0,
-    talents: 0,
-    total: 0,
-  };
-  const places = new Map<string, number>();
-  const roles = new Set<string>();
-  const talents = new Set<number>();
-  const eras = [0, 0, 0, 0, 0];
-
-  for (const key of keys) {
-    try {
-      const p = loadPerson(key);
-      stats.tiers[p.tier]!++;
-      places.set(p.place, (places.get(p.place) ?? 0) + 1);
-      eras[TROPHY_ERAS.filter((y) => p.birth >= y).length]!++;
-      roles.add(p.role);
-      if (p.birth < -5000) stats.old++;
-      if (p.birth >= 1950) stats.now++;
-      if (p.life !== null && p.life >= 960) stats.elders++;
-      if (p.life !== null && p.life >= 1200) stats.century++;
-      if (p.age < 12) stats.babies++;
-      const attrTiers = p.attributes.map((a) => a.tier);
-      attrTiers.forEach((t, i) => {
-        if (t >= 1) stats.attr[i]!++;
-      });
-      if (attrTiers.some((t) => t >= 3)) stats.peak++;
-      if (Math.min(...p.attributes.map((a) => a.score)) >= 60) stats.hex++;
-      if (p.tags.length >= 3) stats.gifted++;
-      for (const tag of p.tags) {
-        talents.add(tag.i);
-        if (tag.tier >= 3) stats.genius++;
-      }
-    } catch {
-      stats.tiers[0]!++;
-    }
-  }
-  stats.places = places.size;
-  stats.placeMax = Math.max(0, ...places.values());
-  stats.eraMin = Math.min(...eras);
-  stats.roles = roles.size;
-  stats.talents = talents.size;
-
+  const codex = ensureCodex(save);
   const trophy = ensureTrophy(save);
   const level = ensureLevel(save);
-
-  const nonTotal = TROPHY_TRACK_DEFS.filter((t) => t.id !== 'total');
-  let totalReached = 0;
-  for (const track of nonTotal) {
-    const val = track.value({ save, trophy, level, stats }) || 0;
-    const reached = track.steps.filter(([n]) => val >= n).length;
-    if (!track.retired || reached > 0) {
-      totalReached += reached;
-    }
-  }
-  stats.total = totalReached;
-
-  const unlocked: TrophyUnlockItemDTO[] = [];
-  const rewardTiers: number[] = [];
-
-  for (const track of TROPHY_TRACK_DEFS) {
-    const val = track.value({ save, trophy, level, stats }) || 0;
-    const reached = track.steps.filter(([n]) => val >= n).length;
-    if (track.retired && !reached) continue;
-    const prevSeen = trophy.seen[track.id] ?? 0;
-    if (reached > prevSeen) {
-      trophy.seen[track.id] = reached;
-      unlocked.push({ trackId: track.id, prevSeen, reached });
-      for (let step = prevSeen; step < reached; step++) {
-        rewardTiers.push(track.steps[step]![1]);
-      }
-    }
-  }
-
-  if (rewardTiers.length > 0) {
-    applyExpForTiers(save, rewardTiers);
-    // 等级提升可能再次达成 `level` / `total` 奖杯，递归检查一次（最多 2 轮即可收敛）
-    const levelAfter = ensureLevel(save);
-    for (const track of TROPHY_TRACK_DEFS) {
-      if (track.id !== 'level' && track.id !== 'total') continue;
-      if (track.id === 'total') {
-        let sum = 0;
-        for (const t2 of nonTotal) {
-          const v2 = t2.value({ save, trophy, level: levelAfter, stats }) || 0;
-          const r2 = t2.steps.filter(([n]) => v2 >= n).length;
-          if (!t2.retired || r2 > 0) sum += r2;
-        }
-        stats.total = sum;
-      }
-      const val = track.value({ save, trophy, level: levelAfter, stats }) || 0;
-      const reached = track.steps.filter(([n]) => val >= n).length;
-      const prevSeen = trophy.seen[track.id] ?? 0;
-      if (reached > prevSeen) {
-        trophy.seen[track.id] = reached;
-        unlocked.push({ trackId: track.id, prevSeen, reached });
-        const extraRewards: number[] = [];
-        for (let step = prevSeen; step < reached; step++) {
-          extraRewards.push(track.steps[step]![1]);
-        }
-        if (extraRewards.length) applyExpForTiers(save, extraRewards);
-      }
-    }
-  }
-
+  const chests = ensureChests(save);
+  const state = {
+    draws: typeof save.draws === 'number' ? save.draws : 0,
+    codex,
+    pastLives: ensureMap<string>(save, 'pastLives'),
+    nameOverrides: ensureMap<string>(save, 'nameOverrides'),
+    favorites: ensureArray<string>(save, 'favorites'),
+    trophy,
+    level,
+    chests,
+  };
+  const unlocked = checkAndUnlockTrophiesForSave(state);
+  save.chests = state.chests;
+  save.level = state.level;
+  save.trophy = state.trophy;
   return unlocked;
 }
 
 /* ===================== 抽卡与开包权威实现 ===================== */
 
 function pityWeightsForSave(save: Record<string, unknown>, w: number[]): number[] {
-  if (!w[0]) return w;
-  const total = w.reduce((a, b) => a + b, 0);
-  const out = w.slice();
-  const pity = ensurePity(save, 'pity');
-  const pitySR = ensurePity(save, 'pitySR');
-  for (const [p, tier] of [
-    [pity, 1],
-    [pitySR, 2],
-  ] as [PityDTO, number][]) {
-    if (!p || p.off || !p.boost) continue;
-    const move = Math.min(out[0]!, total * p.boost);
-    out[0]! -= move;
-    out[tier]! += move;
-  }
-  return out;
+  return pityWeightsRule(ensurePity(save, 'pity'), ensurePity(save, 'pitySR'), w);
 }
 
 function urPityWeightsForSave(save: Record<string, unknown>, weights: number[], lv: number): number[] {
-  const urPity = ensureUrPity(save);
-  if (lv < LEVEL_REFERENCE || urPity <= 0) return weights;
-  const total = weights.reduce((sum, w) => sum + w, 0);
-  const ur = weights[4]!;
-  const other = total - ur;
-  if (other <= 0) return weights;
-  const move = Math.min(other, (total * urPity) / 500);
-  const scale = (other - move) / other;
-  return weights.map((weight, tier) => (tier === 4 ? ur + move : weight * scale));
+  return urPityWeightsRule(ensureUrPity(save), weights, lv);
 }
 
 function filterAccepts(f: PackFilter, identity: Identity): boolean {
@@ -660,111 +374,6 @@ function drawFromPackForSave(
   return got;
 }
 
-function pastLifeForName(name: string): PersonSnapshot {
-  let a = 0x811c9dc5;
-  let b = 0x9e3779b1;
-  for (const ch of name.normalize('NFKC')) {
-    const c = ch.codePointAt(0)!;
-    a = Math.imul(a ^ c, 0x01000193) >>> 0;
-    b = Math.imul((b + c) ^ (b >>> 15), 0x85ebca6b) >>> 0;
-  }
-  a = Math.imul(a ^ (a >>> 16), 0xc2b2ae35) >>> 0;
-  b = Math.imul(b ^ (b >>> 13), 0x27d4eb2f) >>> 0;
-  const r = randomFor(a, b);
-  const tier = rollCardTier(NAME_PACK_WEIGHTS, r);
-  if (tier === 4) {
-    const row = HISTORICAL_ROWS[Math.floor(r() * HISTORICAL_ROWS.length)]!;
-    const identity = identityOf(row[0]);
-    return snapshot(identity, Math.floor(r() * (identity.maxAge + 1)));
-  }
-  const block = GIFT_BLOCKS.find(([t]) => t === tier);
-  let last: PersonSnapshot | null = null;
-  for (let n = 0; n < 200; n++) {
-    const id = block ? giftId(giftSlotAt(tier, r())) : 1 + Math.floor(r() * TOTAL);
-    const identity = identityOf(id);
-    if (identity.historical) continue;
-    const ages = block
-      ? [0.3, 0.5, 0.7, 0.9].map((f) => Math.floor(identity.maxAge * f))
-      : [Math.floor(r() * (identity.maxAge + 1))];
-    for (const age of ages) {
-      last = snapshot(identity, age);
-      if (last.tier === tier) return last;
-    }
-  }
-  return last ?? drawPerson();
-}
-
-const CHINA_PROFILES = ['chinaEarly', 'chinaImperial', 'chinaModern'];
-const nameParts = (key: string) => {
-  const [m, w, f] = NAME_POOLS[key]!;
-  return { given: new Set([...m, ...w]), family: new Set(f) };
-};
-
-function nameProfilesServer(name: string): string[] {
-  const has = (re: RegExp) => re.test(name);
-  if (has(/[\u3040-\u30ff]/)) return ['japan'];
-  if (has(/[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/)) return ['korea'];
-  if (has(/[\u0b80-\u0bff]/)) return ['tamil'];
-  if (has(/[\u0980-\u09ff]/)) return ['india', 'southasiaMuslim'];
-  if (has(/[\u0900-\u097f\u0a00-\u0b7f\u0c00-\u0dff]/)) return ['india', 'tamil'];
-  if (has(/[\u0e00-\u0e7f]/)) return ['thai'];
-  if (has(/[\u0e80-\u0eff\u1000-\u109f\u1780-\u17ff]/)) return ['southeast'];
-  if (has(/[\u0590-\u05ff]/)) return ['west', 'westAncient'];
-  if (has(/[\u0679\u0688\u0691\u06ba\u06be\u06c1\u06d2]/)) return ['southasiaMuslim'];
-  if (has(/[\u0600-\u06ff\u0750-\u077f]/)) {
-    return has(/[\u067e\u0686\u0698\u06af\u06cc\u06a9]/) ? ['persian', 'iran'] : ['west'];
-  }
-  if (has(/[\u0370-\u03ff]/)) return ['mediterranean', 'europe'];
-  if (has(/[\u0400-\u04ff]/)) return ['russian'];
-  if (has(/[\u1200-\u137f]/)) return ['eastafrica'];
-  if (has(/[\u4e00-\u9fff\u3400-\u4dbf]/)) {
-    const parts = name.split(/[·•・.\s]+/).filter(Boolean);
-    if (parts.length > 1) {
-      let best: string[] = [];
-      let top = 0;
-      for (const key of Object.keys(NAME_POOLS)) {
-        if (key === 'early') continue;
-        const { given, family } = nameParts(key);
-        const hits = parts.filter((p) => given.has(p) || family.has(p)).length;
-        if (hits > top) {
-          top = hits;
-          best = [key];
-        } else if (hits && hits === top) best.push(key);
-      }
-      return best.length ? best : ['british', 'north', 'europe'];
-    }
-    for (const key of ['korea', 'vietnam', 'japan']) {
-      const { given, family } = nameParts(key);
-      for (let i = 1; i < name.length; i++) {
-        if (family.has(name.slice(0, i)) && given.has(name.slice(i))) return [key];
-      }
-    }
-    return CHINA_PROFILES;
-  }
-  if (has(/[a-z]/i)) return NAME_LANGS[latinNameLanguage(name)] ?? CHINA_PROFILES;
-  return CHINA_PROFILES;
-}
-
-const FAMOUS_BY_NAME = (() => {
-  let map: Map<string, number> | null = null;
-  const norm = (t: string) =>
-    String(t || '')
-      .normalize('NFKC')
-      .toLowerCase()
-      .replace(/[\s·•・.\-]/g, '');
-  return (key: string): number | undefined => {
-    if (!map) {
-      map = new Map<string, number>();
-      for (const row of HISTORICAL_ROWS) {
-        for (const n of [row[1], row[16]]) {
-          if (n && !map.has(norm(n))) map.set(norm(n), row[0]);
-        }
-      }
-    }
-    return map.get(norm(key));
-  };
-})();
-
 function namesakeForSave(save: Record<string, unknown>, name: string): PersonSnapshot {
   const keys = ensureArray<string>(save, 'keys');
   const owned = new Set(keys);
@@ -776,7 +385,7 @@ function namesakeForSave(save: Record<string, unknown>, name: string): PersonSna
       if (!owned.has(personKey(p))) return p;
     }
   }
-  const want = new Set(nameProfilesServer(name));
+  const want = new Set(nameProfiles(name));
   const lv = ensureLevel(save).lv;
   const weights = urPityWeightsForSave(save, NAME_PACK_WEIGHTS, lv);
   for (let tier = rollCardTier(weights); tier >= 0; tier--) {
@@ -834,32 +443,18 @@ function advancePityProgress(
   progress: { lv: number; charge: number },
   tier: number,
 ): void {
-  const urPity = ensureUrPity(save);
-  if (tier === 4) {
-    save.urPity = -1;
-  } else if (progress.lv >= LEVEL_REFERENCE && urPity >= 0) {
-    save.urPity = Math.min(500, urPity + 1);
-  }
-  const charge = progress.charge + LEVEL_CHARGE[tier]!;
-  progress.lv += Math.floor(charge / LEVEL_CELLS);
-  progress.charge = charge % LEVEL_CELLS;
+  save.urPity = advanceUrPityAndProgress(ensureUrPity(save), progress, tier);
 }
 
 function applyPityAfterPack(save: Record<string, unknown>, people: PersonSnapshot[]): void {
-  const best = Math.max(...people.map((who) => who.tier));
-  const draws = typeof save.draws === 'number' ? save.draws : 0;
-  for (const [field, tier, step, cap] of [
-    ['pity', 1, 0.2, 0.8],
-    ['pitySR', 2, 0.02, 0.5],
-  ] as ['pity' | 'pitySR', number, number, number][]) {
-    const p = ensurePity(save, field);
-    if (p.off) continue;
-    if (best >= tier) {
-      save[field] = { off: true, boost: 0 };
-      continue;
-    }
-    if (draws >= 2) p.boost = Math.min(cap, (p.boost ?? 0) + step);
-  }
+  const state = {
+    draws: typeof save.draws === 'number' ? save.draws : 0,
+    pity: ensurePity(save, 'pity'),
+    pitySR: ensurePity(save, 'pitySR'),
+  };
+  applyPityAfterPackRule(state, people);
+  save.pity = state.pity;
+  save.pitySR = state.pitySR;
 }
 
 function applyTrophyDay(save: Record<string, unknown>): void {
@@ -1208,28 +803,6 @@ export function openPackOnServer(
 
 /* ===================== 宝箱权威开启 ===================== */
 
-const shelfKinds = (shelf: string): string[] =>
-  Object.keys(PACK_KINDS).filter((k) => PACK_KINDS[k]!.shelf === shelf);
-
-function rollChestPack(): string {
-  let x = Math.random() * 100;
-  let cat = 'base';
-  for (const [c, w] of CHEST_ODDS) {
-    if ((x -= w) < 0) {
-      cat = c;
-      break;
-    }
-  }
-  if (cat === 'base') return 'base:1';
-  const pool = shelfKinds(cat);
-  const kind = pool[Math.floor(Math.random() * pool.length)]!;
-  return (
-    kind +
-    ':' +
-    (cat === 'normal' ? (Math.random() < 0.5 ? 3 : 5) : cat === 'blue' ? 3 : kind === 'mega' ? 10 : 1)
-  );
-}
-
 export function openChestsOnServer(
   save: Record<string, unknown>,
   requestedCount?: number,
@@ -1266,27 +839,7 @@ export function openChestsOnServer(
 
 /* ===================== 市场权威刷新与领取 ===================== */
 
-const shelfSlot = (now: number): number => Math.floor(now / SHELF_INTERVAL);
-const slotKey = (now: number): string => '15m#' + shelfSlot(now);
-
-function rollShelf(): string[] {
-  const offers: string[] = [];
-  const used = new Set<string>();
-  for (let i = 0; i < 6; i++) {
-    const cat = weighted(SHELF_WEIGHTS, Math.random);
-    const pool = shelfKinds(cat);
-    const unused = pool.filter((k) => !used.has(k));
-    const kind = pick(unused.length ? unused : pool, Math.random);
-    used.add(kind);
-    offers.push(
-      kind + ':' + (cat === 'normal' ? (Math.random() < 0.5 ? 3 : 5) : cat === 'blue' ? 3 : kind === 'mega' ? 10 : 1),
-    );
-  }
-  return offers;
-}
-
 export function restockMarketOnServer(save: Record<string, unknown>, now = Date.now()): MarketDTO {
-  const slot = slotKey(now);
   let m: MarketDTO;
   if (isPlainObject(save.market)) {
     const raw = save.market as Record<string, unknown>;
@@ -1303,22 +856,9 @@ export function restockMarketOnServer(save: Record<string, unknown>, now = Date.
   } else {
     m = { slot: '', offers: [], claimed: [], goldClaimLevel: 0, baseAt: 0 };
   }
-  if (m.slot !== slot || m.offers.length !== 6) {
-    m.slot = slot;
-    m.offers = rollShelf();
-    m.claimed = [];
-  }
+  restockMarket(m, now);
   save.market = m;
   return m;
-}
-
-function goldNeedForMarket(m: MarketDTO): number {
-  const last = m.goldClaimLevel ?? 0;
-  if (last < 10) return 10;
-  if (last < 100) return Math.min(100, 20 * (Math.floor(last / 20) + 1));
-  if (last < 250) return Math.min(250, 100 + 30 * (Math.floor((last - 100) / 30) + 1));
-  if (last < 500) return Math.min(500, 250 + 50 * (Math.floor((last - 250) / 50) + 1));
-  return 500 + 100 * (Math.floor((last - 500) / 100) + 1);
 }
 
 export function claimMarketOnServer(
@@ -1350,7 +890,7 @@ export function claimMarketOnServer(
   let packAdded = 1;
 
   if (kind === 'gold') {
-    const need = goldNeedForMarket(market);
+    const need = goldNeed(market);
     if (level.lv < need) {
       return { ok: false, message: 'level too low for gold pack' };
     }

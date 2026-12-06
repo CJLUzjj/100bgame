@@ -1,4 +1,4 @@
-import { randomFor } from '../core/rng';
+import { randomFor } from '../../shared/gen/rng.js';
 
 export function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T;

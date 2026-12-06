@@ -1,7 +1,7 @@
 import type { PackKind } from '../types';
 import { tr } from '../core/i18n';
-import { packCards, packKind, packTiers } from '../core/packs';
-import { randomFor } from '../core/rng';
+import { packCards, packKind, packTiers } from '../../shared/gen/packs.js';
+import { randomFor } from '../../shared/gen/rng.js';
 import { cacheGet, cachePut, hexRgb, mobileRender, rgba, spacedText, TAU } from './art';
 
 export const EARTH_LAND: [number, number][][] = [
