@@ -101,6 +101,7 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
 
   let pickerOpen = false;
   let inheritDrawerOpen = false;
+  let zoomOpen = false;
   let inheritTargetKey = '';
 
   let convertTierFilter: number | null = null;
@@ -763,26 +764,29 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
     }).join('');
 
     const unprotectedRisk = !isFrenzy && effPool.break > 0 && !protectOn;
-    let strikeBtnLabel = `按住蓄力 / 点击强化 (${cost}💎)`;
-    if (busy) strikeBtnLabel = '命运轮转中...';
-    else if (isFrenzy) strikeBtnLabel = `🔥 狂热强化 · 免碎 (${cost}💎)`;
-    else if (unprotectedRisk) strikeBtnLabel = `强化 · 无防护 (${cost}💎)`;
-    else if (effPool.damage === 0 && effPool.break === 0) strikeBtnLabel = `点击强化 (${cost}💎)`;
+    let strikeMainLabel = `强化 · ${cost.toLocaleString()} 💎`;
+    let strikeSubLabel = '长按蓄力 · 轻点即发';
+    if (busy) {
+      strikeMainLabel = '命运轮转中...';
+      strikeSubLabel = '点击空白处可跳过动画';
+    } else if (isFrenzy) {
+      strikeMainLabel = `🔥 狂热强化 · 免碎 · ${cost.toLocaleString()} 💎`;
+      strikeSubLabel = `免碎窗口剩余 ${frenzyLeft} 锤`;
+    } else if (unprotectedRisk) {
+      strikeMainLabel = `强化 · 无防护 · ${cost.toLocaleString()} 💎`;
+      strikeSubLabel = '⚠️ 存在崩解风险 · 长按蓄力';
+    } else if (effPool.damage === 0 && effPool.break === 0) {
+      strikeSubLabel = '安全区 · 轻点即发';
+    }
 
     return `
-      <div class="forge-workbench${isFrenzy ? ' is-fever' : ''}">
-        <div class="forge-stage-top">
-          <button type="button" class="forge-float-btn" data-forge-action="open-inherit" ${busy || lv <= 0 || keys.length < 2 ? 'disabled' : ''}>
-            ⇄ 传承
-          </button>
-          <button type="button" class="forge-float-btn" data-forge-action="open-picker" ${busy ? 'disabled' : ''}>
-            更换卡片 ▾
-          </button>
-        </div>
-
-        <div class="forge-card-stage">
+      <div class="forge-split-workspace${isFrenzy ? ' is-fever' : ''}">
+        <!-- LEFT COLUMN: Scaled Full Detailed TCG Card -->
+        <div class="forge-card-stage" data-forge-action="open-zoom" title="点击放大查看 1:1 卡面">
           <div class="forge-tcg-card forge-real-card-shell rarity-${rarity.key}${protectOn ? ' has-protect' : ''}${steadyOn ? ' has-steady' : ''}${lv >= 10 ? ' has-stars' : ''}">
-            <article class="card" id="forgeRealCard"></article>
+            <div class="forge-real-card-scale">
+              <article class="card" id="forgeRealCard"></article>
+            </div>
             ${protectOn ? `<span class="forge-attach-protect${attachProtectAnim ? ' anim-in' : ''}" title="防碎符护膜已贴合">🛡</span>` : ''}
             ${steadyOn ? `<span class="forge-attach-pin${attachPinAnim ? ' anim-in' : ''}" title="稳固钉已铆入">📌</span>` : ''}
             <div class="forge-seal ${sealTierClass(lv)}" title="当前强化等级 +${lv}">
@@ -792,77 +796,86 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
           </div>
         </div>
 
-        <div class="forge-frenzy-conduit${isFrenzy ? ' is-fever' : ''}">
-          <div class="forge-frenzy-label">
-            ${
-              isFrenzy
-                ? `<span class="forge-frenzy-hot">🔥 狂热模式：剩余 ${frenzyLeft} 锤 0% 崩解/掉级！</span>`
-                : `<span>⚡ 狂热充能</span><strong>${streak} / ${FORGE_FRENZY_TARGET}</strong>`
-            }
+        <!-- RIGHT COLUMN: Vertical Control Console -->
+        <div class="forge-right-console">
+          <div class="forge-util-row">
+            <button type="button" class="forge-util-btn" data-forge-action="open-picker" ${busy ? 'disabled' : ''}>
+              <span>换卡</span><small>▾</small>
+            </button>
+            <button type="button" class="forge-util-btn" data-forge-action="open-inherit" ${busy || lv <= 0 || keys.length < 2 ? 'disabled' : ''}>
+              <span>⇄传承</span>${forge.items.inherit > 0 ? `<em>${forge.items.inherit}</em>` : ''}
+            </button>
           </div>
-          <div class="conduit-track">${segments}</div>
+
+          <div class="forge-right-items">
+            <button type="button" class="forge-item-row-btn${luckyOn ? ' is-equipped' : ''}" data-forge-slot="lucky" ${busy || forge.items.lucky <= 0 ? 'disabled' : ''}>
+              <span class="item-row-l"><i class="slot-ico">🏷</i><span>改签符</span></span>
+              <span class="slot-cnt">×${forge.items.lucky}</span>
+            </button>
+            <button type="button" class="forge-item-row-btn${steadyOn ? ' is-equipped' : ''}" data-forge-slot="steady" ${busy || forge.items.steady <= 0 ? 'disabled' : ''}>
+              <span class="item-row-l"><i class="slot-ico">📌</i><span>稳固钉</span></span>
+              <span class="slot-cnt">×${forge.items.steady}</span>
+            </button>
+            <button type="button" class="forge-item-row-btn${protectOn ? ' is-equipped' : ''}" data-forge-slot="protect" ${busy || forge.items.protect <= 0 ? 'disabled' : ''}>
+              <span class="item-row-l"><i class="slot-ico">🛡</i><span>防碎符</span></span>
+              <span class="slot-cnt">×${forge.items.protect}</span>
+            </button>
+            <button type="button" class="forge-item-row-btn is-spark" data-forge-action="spark" ${busy || forge.items.spark <= 0 || isFrenzy ? 'disabled' : ''}>
+              <span class="item-row-l"><i class="slot-ico">🔥</i><span>火种</span></span>
+              <span class="slot-cnt is-amber">×${forge.items.spark}</span>
+            </button>
+          </div>
+
+          <div class="forge-frenzy-conduit${isFrenzy ? ' is-fever' : ''}">
+            <div class="forge-frenzy-label">
+              ${
+                isFrenzy
+                  ? `<span class="forge-frenzy-hot">🔥 狂热免碎</span><strong>${frenzyLeft} 锤</strong>`
+                  : `<span>⚡ 狂热</span><strong>${streak}/${FORGE_FRENZY_TARGET}</strong>`
+              }
+            </div>
+            <div class="conduit-track">${segments}</div>
+          </div>
+
+          <div class="forge-util-row">
+            <button type="button" class="forge-mode-btn${speedMode ? ' is-on' : ''}" data-forge-action="toggle-speed" title="极速模式：跳过游标动画">
+              ⚡ 极速
+            </button>
+            <button type="button" class="forge-mode-btn${autoRearm ? ' is-on' : ''}" data-forge-action="toggle-rearm" title="自动续装已选道具">
+              ↻ 续装
+            </button>
+          </div>
         </div>
       </div>
 
-      <div class="forge-card forge-track-panel">
-        <div class="forge-track-head">
-          <span>▼ 命运签轨</span>
-          ${luckyOn ? '<em class="forge-lucky-tag">🏷 改签符已扩张</em>' : ''}
+      <!-- Bottom Full-Width Control Deck -->
+      <div class="forge-bottom-deck">
+        <div class="forge-track-card">
+          <div class="forge-destiny-track${luckyFlipAnim ? ' is-flipped' : ''}${isFrenzy ? ' is-fever' : ''}">
+            <span class="seg-great" style="width:${effPool.great / 10}%"></span>
+            <span class="seg-success" style="width:${effPool.success / 10}%"></span>
+            <span class="seg-hold" style="width:${effPool.hold / 10}%"></span>
+            <span class="seg-damage" style="width:${effPool.damage / 10}%"></span>
+            <span class="seg-break${isFrenzy ? ' is-burned' : ''}" style="width:${effPool.break / 10}%"></span>
+            <i class="forge-cursor" style="left:0%"></i>
+          </div>
+          <div class="forge-odds-row">
+            <span class="odd-great">大成 <b>${pct(effPool.great)}</b></span>
+            <span class="odd-success">精进 <b>${pct(effPool.success)}</b></span>
+            <span class="odd-hold">守恒 <b>${pct(effPool.hold)}</b></span>
+            <span class="odd-damage">磨损 <b>${pct(effPool.damage)}</b></span>
+            <span class="odd-break">${isFrenzy ? '免疫' : '崩解'} <b>${pct(effPool.break)}</b></span>
+          </div>
         </div>
-        <div class="forge-destiny-track${luckyFlipAnim ? ' is-flipped' : ''}${isFrenzy ? ' is-fever' : ''}">
-          <span class="seg-great" style="width:${effPool.great / 10}%"></span>
-          <span class="seg-success" style="width:${effPool.success / 10}%"></span>
-          <span class="seg-hold" style="width:${effPool.hold / 10}%"></span>
-          <span class="seg-damage" style="width:${effPool.damage / 10}%"></span>
-          <span class="seg-break${isFrenzy ? ' is-burned' : ''}" style="width:${effPool.break / 10}%"></span>
-          <i class="forge-cursor" style="left:0%"></i>
-        </div>
-        <div class="forge-pool-grid">
-          <div class="pool-cell seg-great"><span>大成+2</span><b>${pct(effPool.great)}</b></div>
-          <div class="pool-cell seg-success"><span>精进+1</span><b>${pct(effPool.success)}</b></div>
-          <div class="pool-cell seg-hold"><span>守恒0</span><b>${pct(effPool.hold)}</b></div>
-          <div class="pool-cell seg-damage"><span>磨损-1</span><b>${pct(effPool.damage)}</b></div>
-          <div class="pool-cell seg-break"><span>${isFrenzy ? '免疫' : '崩解0'}</span><b>${pct(effPool.break)}</b></div>
-        </div>
-      </div>
 
-      <div class="forge-slots-bar">
-        <button type="button" class="forge-item-slot${luckyOn ? ' is-equipped' : ''}" data-forge-slot="lucky" ${busy || forge.items.lucky <= 0 ? 'disabled' : ''}>
-          <span class="slot-ico">🏷</span>
-          <span class="slot-name">改签符</span>
-          <span class="slot-cnt">×${forge.items.lucky}</span>
-        </button>
-        <button type="button" class="forge-item-slot${steadyOn ? ' is-equipped' : ''}" data-forge-slot="steady" ${busy || forge.items.steady <= 0 ? 'disabled' : ''}>
-          <span class="slot-ico">📌</span>
-          <span class="slot-name">稳固钉</span>
-          <span class="slot-cnt">×${forge.items.steady}</span>
-        </button>
-        <button type="button" class="forge-item-slot${protectOn ? ' is-equipped' : ''}" data-forge-slot="protect" ${busy || forge.items.protect <= 0 ? 'disabled' : ''}>
-          <span class="slot-ico">🛡</span>
-          <span class="slot-name">防碎符</span>
-          <span class="slot-cnt">×${forge.items.protect}</span>
-        </button>
-        <button type="button" class="forge-item-slot is-spark" data-forge-action="spark" ${busy || forge.items.spark <= 0 || isFrenzy ? 'disabled' : ''}>
-          <span class="slot-ico">🔥</span>
-          <span class="slot-name">火种</span>
-          <span class="slot-cnt">×${forge.items.spark}</span>
-        </button>
-      </div>
-
-      <div class="forge-bottom-bar">
-        <button type="button" class="forge-speed-btn${speedMode ? ' is-on' : ''}" data-forge-action="toggle-speed" title="极速模式：跳过游标动画">
-          ⚡极速
-        </button>
-        <button type="button" class="forge-speed-btn${autoRearm ? ' is-on' : ''}" data-forge-action="toggle-rearm" title="自动续装已选道具">
-          ↻续装
-        </button>
         <button
           type="button"
-          class="forge-primary-btn${isFrenzy ? ' is-fever' : ''}${unprotectedRisk ? ' is-risk' : ''}"
+          class="forge-primary-btn forge-enhance-pill${isFrenzy ? ' is-fever' : ''}${unprotectedRisk ? ' is-risk' : ''}"
           data-forge-action="strike"
           ${busy || forge.materials < cost ? 'disabled' : ''}
         >
-          ${strikeBtnLabel}
+          <span class="enhance-main">${strikeMainLabel}</span>
+          <span class="enhance-sub">${strikeSubLabel}</span>
         </button>
       </div>
     `;
@@ -1046,6 +1059,17 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
       `;
     }
 
+    if (zoomOpen && selectedKey) {
+      return `
+        <div class="forge-zoom-backdrop" data-forge-action="close-drawers">
+          <div class="forge-zoom-mount">
+            <article class="card" id="forgeZoomCard"></article>
+          </div>
+          <div class="forge-zoom-hint">轻点空白处返回强化工坊</div>
+        </div>
+      `;
+    }
+
     return '';
   }
 
@@ -1057,33 +1081,19 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
       ? `<div class="forge-status${statusKind ? ` is-${statusKind}` : ''}">${esc(statusText)}</div>`
       : '';
 
-    const expandedHtml = resExpanded
-      ? `<div class="forge-res-expand">
-           <span>持有：改签符 ${forge.items.lucky} · 稳固钉 ${forge.items.steady} · 防碎符 ${forge.items.protect} · 火种 ${forge.items.spark} · 传承石 ${forge.items.inherit}</span>
-           <button type="button" class="forge-sub-btn" data-forge-tab="convert">前往兑换道具 →</button>
-         </div>`
-      : '';
-
     deps.container.innerHTML = `
       <div class="forge-shell">
-        <div class="forge-header">
-          <h2 id="forgeTitle">强化工坊</h2>
-          <div class="forge-tabs">
-            <button type="button" class="forge-tab${activeTab === 'strike' ? ' is-active' : ''}" data-forge-tab="strike">卡片强化</button>
-            <button type="button" class="forge-tab${activeTab === 'convert' ? ' is-active' : ''}" data-forge-tab="convert">卡牌转化</button>
+        <div class="forge-compact-topbar">
+          <div class="forge-seg-tabs">
+            <button type="button" class="forge-seg-tab${activeTab === 'strike' ? ' is-active' : ''}" data-forge-tab="strike">卡片强化</button>
+            <button type="button" class="forge-seg-tab${activeTab === 'convert' ? ' is-active' : ''}" data-forge-tab="convert">卡牌转化</button>
           </div>
+          <button type="button" class="forge-stone-pill" data-forge-tab="convert" title="点击前往卡牌转化">
+            <span>💎</span>
+            <b>${forge.materials.toLocaleString()}</b>
+            <i>+</i>
+          </button>
         </div>
-
-        <button type="button" class="forge-res-bar is-compact" data-forge-action="toggle-res" title="点击展开资源详情或快捷兑换">
-          <span>💎 <b>${forge.materials.toLocaleString()}</b></span>
-          <span>🛡 <b>${forge.items.protect}</b></span>
-          <span>🏷 <b>${forge.items.lucky}</b></span>
-          <span>📌 <b>${forge.items.steady}</b></span>
-          <span>🔥 <b>${forge.items.spark}</b></span>
-          <span>🔮 <b>${forge.items.inherit}</b></span>
-          <span class="res-caret">${resExpanded ? '▴' : '▾'}</span>
-        </button>
-        ${expandedHtml}
 
         ${statusHtml}
         ${activeTab === 'strike' ? renderStrikeTab() : renderConvertTab()}
@@ -1094,6 +1104,10 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
     const realCardEl = deps.container.querySelector<HTMLElement>('#forgeRealCard');
     if (realCardEl && selectedKey) {
       deps.renderCard(realCardEl, loadCollectedPerson(selectedKey));
+    }
+    const zoomCardEl = deps.container.querySelector<HTMLElement>('#forgeZoomCard');
+    if (zoomCardEl && selectedKey) {
+      deps.renderCard(zoomCardEl, loadCollectedPerson(selectedKey));
     }
 
     luckyFlipAnim = false;
@@ -1260,12 +1274,22 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
       inheritTargetKey = '';
       deps.sfx('tick');
       render();
+    } else if (action === 'open-zoom') {
+      if (rolling || isHolding) return;
+      zoomOpen = true;
+      deps.sfx('tick');
+      render();
     } else if (action === 'close-drawers') {
-      if (actionBtn.classList.contains('forge-drawer-backdrop') && event.target !== actionBtn) {
+      if (
+        (actionBtn.classList.contains('forge-drawer-backdrop') ||
+          actionBtn.classList.contains('forge-zoom-backdrop')) &&
+        event.target !== actionBtn
+      ) {
         return;
       }
       pickerOpen = false;
       inheritDrawerOpen = false;
+      zoomOpen = false;
       render();
     } else if (action === 'toggle-speed') {
       speedMode = !speedMode;
