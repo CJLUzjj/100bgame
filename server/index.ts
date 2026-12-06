@@ -13,8 +13,11 @@ import { Router, type ServerContext } from './router.js';
 import { CloseCode, SessionManager } from './session.js';
 
 const log = createLogger('server');
-const HOT_BUNDLE_DIR = resolve(import.meta.dirname, '..', 'dist-server', 'hot');
-const DIST_DIR = resolve(import.meta.dirname, '..', 'dist');
+const PROJECT_ROOT = existsSync(resolve(import.meta.dirname, '..', 'package.json'))
+  ? resolve(import.meta.dirname, '..')
+  : resolve(import.meta.dirname, '..', '..');
+const HOT_BUNDLE_DIR = resolve(PROJECT_ROOT, 'dist-server', 'hot');
+const DIST_DIR = resolve(PROJECT_ROOT, 'dist');
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
