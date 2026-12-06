@@ -24,7 +24,7 @@ export const FORGE_ITEM_DEFS: readonly ForgeItemDef[] = [
     id: 'lucky',
     name: '改签符',
     enName: 'Lucky Ticket',
-    cost: 60,
+    cost: 30,
     desc: '本次强化签池中，将 80 张崩解/磨损签临时替换为 60 张精进(+1) + 20 张大成(+2)',
     strikeToggle: true,
   },
@@ -32,7 +32,7 @@ export const FORGE_ITEM_DEFS: readonly ForgeItemDef[] = [
     id: 'steady',
     name: '稳固钉',
     enName: 'Steady Pin',
-    cost: 50,
+    cost: 25,
     desc: '本次强化若抽中磨损(-1)，免除掉级（视同守恒 +0，照常涨狂热进度）',
     strikeToggle: true,
   },
@@ -40,7 +40,7 @@ export const FORGE_ITEM_DEFS: readonly ForgeItemDef[] = [
     id: 'protect',
     name: '防碎符',
     enName: 'Protect Charm',
-    cost: 100,
+    cost: 50,
     desc: '本次强化若抽中崩解(Break)，完全免疫惩罚（等级不变，仅消耗本次材料与防碎符）',
     strikeToggle: true,
   },
@@ -48,7 +48,7 @@ export const FORGE_ITEM_DEFS: readonly ForgeItemDef[] = [
     id: 'spark',
     name: '狂热火种',
     enName: 'Frenzy Spark',
-    cost: 200,
+    cost: 100,
     desc: '立即为当前选中卡片注入 +4 格狂热进度（满 10 格即进免碎狂热窗口）',
     strikeToggle: false,
   },
@@ -56,7 +56,7 @@ export const FORGE_ITEM_DEFS: readonly ForgeItemDef[] = [
     id: 'inherit',
     name: '传承铭石',
     enName: 'Inherit Stone',
-    cost: 350,
+    cost: 180,
     desc: '指定两张背包卡，将源卡的强化等级无损转移给目标新卡（源卡重置为 +0，两张卡本体均保留）',
     strikeToggle: false,
   },
@@ -101,7 +101,7 @@ export function applyForgeBonus(person: PersonSnapshot, forgeLevel: number): Per
 
 export function forgeStrikeCost(level: number): number {
   const safeLv = Math.max(0, Math.floor(level));
-  return 10 + safeLv * 8 + Math.floor(safeLv * safeLv * 1.2);
+  return 5 + safeLv * 4 + Math.floor(safeLv * safeLv * 0.6);
 }
 
 export function forgeCumulativeRefund(level: number): number {
