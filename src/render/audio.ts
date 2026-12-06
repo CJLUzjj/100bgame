@@ -662,3 +662,124 @@ export function bindAudioGlobalEvents(): void {
     document.addEventListener(event, onAudioGesture, { capture: true, passive: true });
   }
 }
+
+
+export type ForgeSfxKind =
+  | 'attachPin'
+  | 'attachProtect'
+  | 'attachLucky'
+  | 'spark'
+  | 'cursorTick'
+  | 'great'
+  | 'success'
+  | 'hold'
+  | 'damage'
+  | 'break'
+  | 'steadyBlock'
+  | 'protectBlock'
+  | 'inherit';
+
+let forgeChargeOsc: { osc: OscillatorNode; gain: GainNode } | null = null;
+
+export function forgeChargeStart(): void {
+  forgeChargeStop();
+  const ctx = audio();
+  if (!ctx) return;
+  try {
+    const t = ctx.currentTime + 0.01;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(190, t);
+    osc.frequency.exponentialRampToValueAtTime(640, t + 1.0);
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.exponentialRampToValueAtTime(0.08, t + 0.15);
+    osc.connect(gain);
+    gain.connect(master ?? ctx.destination);
+    osc.start(t);
+    forgeChargeOsc = { osc, gain };
+  } catch {}
+}
+
+export function forgeChargeStop(): void {
+  if (!forgeChargeOsc || !AC) {
+    forgeChargeOsc = null;
+    return;
+  }
+  const { osc, gain } = forgeChargeOsc;
+  forgeChargeOsc = null;
+  touchAudioIdle();
+  try {
+    const t = AC.currentTime;
+    gain.gain.cancelScheduledValues(t);
+    gain.gain.setTargetAtTime(0.0001, t, 0.025);
+    osc.stop(t + 0.1);
+  } catch {}
+}
+
+export function forgeSfx(kind: ForgeSfxKind, combo = 0): void {
+  const ctx = audio();
+  if (!ctx) return;
+  touchAudioIdle();
+  try {
+    const t = ctx.currentTime + 0.01;
+    if (kind === 'attachPin') {
+      bell(1320, t, 0.06, 0.08, 0.5);
+      bell(1980, t + 0.025, 0.09, 0.07, 0.3);
+    } else if (kind === 'attachProtect') {
+      bell(1046.5, t, 0.25, 0.05);
+      bell(1568, t + 0.05, 0.3, 0.045);
+      hiss(t, 0.14, 0.025, { type: 'highpass', f0: 4200 });
+    } else if (kind === 'attachLucky') {
+      [587, 740, 880, 1175].forEach((f, i) => bell(f, t + i * 0.045, 0.1, 0.045));
+    } else if (kind === 'spark') {
+      [523, 659, 784, 1046].forEach((f, i) => {
+        bell(f, t + i * 0.075, 0.18, 0.06);
+        hiss(t + i * 0.075, 0.05, 0.02, { type: 'bandpass', f0: 2600 });
+      });
+    } else if (kind === 'cursorTick') {
+      bell(980, t, 0.03, 0.02, 0.1);
+    } else if (kind === 'great') {
+      [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) =>
+        bell(f, t + i * 0.045, 0.55, 0.085, 0.5),
+      );
+      hiss(t + 0.06, 0.28, 0.055, { type: 'highpass', f0: 3200 });
+    } else if (kind === 'success') {
+      const pitchShift = Math.min(1.35, 1 + combo * 0.03);
+      [523.25, 659.25, 783.99].forEach((f, i) =>
+        bell(f * pitchShift, t + i * 0.05, 0.32, 0.075, 0.4),
+      );
+    } else if (kind === 'hold') {
+      bell(185, t, 0.12, 0.07, 0.1);
+      bell(880, t + 0.11, 0.22, 0.045);
+    } else if (kind === 'damage') {
+      hiss(t, 0.08, 0.06, { type: 'bandpass', f0: 2200, q: 2.5 });
+      bell(392, t + 0.02, 0.16, 0.06, 0.2);
+      bell(293.66, t + 0.09, 0.24, 0.06, 0.15);
+    } else if (kind === 'break') {
+      bell(140, t, 0.16, 0.06, 0.1);
+      hiss(t + 0.14, 0.22, 0.1, { type: 'highpass', f0: 1800 });
+      [440, 311, 220].forEach((f, i) => bell(f, t + 0.15 + i * 0.055, 0.18, 0.05));
+      hiss(t + 0.34, 0.4, 0.05, { type: 'bandpass', f0: 900, q: 1.2 });
+    } else if (kind === 'steadyBlock') {
+      bell(1174.66, t, 0.28, 0.09, 0.8);
+      bell(1760, t + 0.02, 0.34, 0.07, 0.6);
+      bell(880, t + 0.18, 0.2, 0.05);
+    } else if (kind === 'protectBlock') {
+      hiss(t, 0.22, 0.07, { type: 'bandpass', f0: 1800, q: 1.6 });
+      [1046.5, 1318.5, 1568].forEach((f, i) => bell(f, t + 0.04 + i * 0.04, 0.42, 0.065));
+    } else if (kind === 'inherit') {
+      [523.25, 587.33, 659.25, 783.99, 1046.5].forEach((f, i) =>
+        bell(f, t + i * 0.055, 0.35, 0.065),
+      );
+    }
+  } catch {}
+}
+
+export function forgeHaptic(pattern: number | number[]): void {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(pattern);
+    }
+  } catch {}
+}

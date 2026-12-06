@@ -1,4 +1,4 @@
-import { loadPerson, personKey, RARITIES } from '../../shared/gen/generator.js';
+import { loadPerson, RARITIES } from '../../shared/gen/generator.js';
 import {
   applyForgeConvert,
   applyForgeCraft,
@@ -9,14 +9,18 @@ import {
   FORGE_CONVERT_YIELD,
   FORGE_FRENZY_TARGET,
   FORGE_ITEM_DEFS,
+  FORGE_POOL_TOTAL,
   forgeCumulativeRefund,
   forgeEffectivePool,
   forgeStrikeCost,
   getCardLockReason,
   getForgeLevel,
   type ForgeOutcome,
+  type ForgeTicketPool,
 } from '../../shared/rules/forge.js';
 import { loadCollectedPerson, save, storeSave } from '../core/save';
+import { forgeChargeStart, forgeChargeStop, forgeHaptic, forgeSfx } from '../render/audio';
+import { portrait } from '../render/portrait';
 import type { ForgeItemId, PersonSnapshot } from '../types';
 import type { AuthorityTransport } from './gameBridge';
 
@@ -55,20 +59,69 @@ const OUTCOME_LABEL: Record<ForgeOutcome, string> = {
   break: '崩解',
 };
 
+function sealTierClass(lv: number): string {
+  if (lv <= 0) return 'seal-tier-0';
+  if (lv <= 3) return 'seal-tier-1';
+  if (lv <= 6) return 'seal-tier-2';
+  if (lv <= 9) return 'seal-tier-3';
+  return 'seal-tier-4';
+}
+
+function cubicEaseOut(t: number): number {
+  const inv = 1 - t;
+  return 1 - inv * inv * inv * inv;
+}
+
+function segmentBounds(pool: ForgeTicketPool, outcome: ForgeOutcome): [number, number] {
+  const ranges: Record<ForgeOutcome, [number, number]> = {
+    great: [0, pool.great],
+    success: [pool.great, pool.great + pool.success],
+    hold: [pool.great + pool.success, pool.great + pool.success + pool.hold],
+    damage: [
+      pool.great + pool.success + pool.hold,
+      pool.great + pool.success + pool.hold + pool.damage,
+    ],
+    break: [FORGE_POOL_TOTAL - pool.break, FORGE_POOL_TOTAL],
+  };
+  const [s, e] = ranges[outcome];
+  return [s / 10, e / 10];
+}
+
 export function createForgeController(deps: ForgeControllerDeps): ForgeController {
   let transport: AuthorityTransport | null = null;
   let activeTab: 'strike' | 'convert' = 'strike';
   let selectedKey = '';
+
   let useLucky = false;
   let useSteady = false;
   let useProtect = false;
-  let inheritMode = false;
+  let autoRearm = true;
+  let speedMode = false;
+  let resExpanded = false;
+
+  let pickerOpen = false;
+  let inheritDrawerOpen = false;
   let inheritTargetKey = '';
+
   let convertTierFilter: number | null = null;
   const convertSelected = new Set<string>();
+
   let busy = false;
+  let rolling = false;
+  let skipRollRequested = false;
+  let winCombo = 0;
+
   let statusText = '';
   let statusKind: 'ok' | 'warn' | 'err' | '' = '';
+  let luckyFlipAnim = false;
+  let attachPinAnim = false;
+  let attachProtectAnim = false;
+
+  // Hold-to-charge state
+  let holdTimer: number | null = null;
+  let holdStartAt = 0;
+  let isHolding = false;
+  let holdProgress = 0;
 
   function isVisible(): boolean {
     return !deps.container.hidden;
@@ -95,7 +148,7 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
     const owned = new Set(save.keys);
     if (!selectedKey || !owned.has(selectedKey)) {
       selectedKey = sortedOwnedKeys()[0] ?? '';
-      inheritMode = false;
+      inheritDrawerOpen = false;
       inheritTargetKey = '';
     }
     for (const k of Array.from(convertSelected)) {
@@ -113,7 +166,192 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
       storeSave();
     }
     deps.onSaveChanged?.();
-    render();
+  }
+
+  function waitMs(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      if (skipRollRequested) {
+        resolve();
+        return;
+      }
+      const start = performance.now();
+      const check = () => {
+        if (skipRollRequested || performance.now() - start >= ms) {
+          resolve();
+        } else {
+          requestAnimationFrame(check);
+        }
+      };
+      requestAnimationFrame(check);
+    });
+  }
+
+  function spawnEmberBurst(fromEl: HTMLElement | null, toEl: HTMLElement | null, count = 1): void {
+    const shell = deps.container.querySelector<HTMLElement>('.forge-shell');
+    if (!shell || !fromEl || !toEl) return;
+    const sr = shell.getBoundingClientRect();
+    const fr = fromEl.getBoundingClientRect();
+    const tr = toEl.getBoundingClientRect();
+    const sx = fr.left - sr.left + fr.width / 2;
+    const sy = fr.top - sr.top + fr.height / 2;
+    const dx = tr.left - sr.left + tr.width * 0.5 - sx;
+    const dy = tr.top - sr.top + tr.height * 0.5 - sy;
+
+    for (let i = 0; i < count; i++) {
+      const ember = document.createElement('i');
+      ember.className = 'forge-fly-ember';
+      ember.style.left = `${sx + (Math.random() - 0.5) * 18}px`;
+      ember.style.top = `${sy + (Math.random() - 0.5) * 18}px`;
+      ember.style.setProperty('--tx', `${dx}px`);
+      ember.style.setProperty('--ty', `${dy}px`);
+      ember.style.animationDelay = `${i * 75}ms`;
+      shell.appendChild(ember);
+      setTimeout(() => ember.remove(), 650 + i * 75);
+    }
+  }
+
+  async function animateDestinyCursor(
+    pool: ForgeTicketPool,
+    outcome: ForgeOutcome,
+    isSafeZone: boolean,
+  ): Promise<void> {
+    const cursorEl = deps.container.querySelector<HTMLElement>('.forge-cursor');
+    if (!cursorEl || speedMode) return;
+
+    const [segStart, segEnd] = segmentBounds(pool, outcome);
+    const segSpan = Math.max(0.8, segEnd - segStart);
+    const targetPct = segStart + segSpan * (0.25 + Math.random() * 0.5);
+
+    const hasRiskZone = pool.damage + pool.break > 0;
+    const useNearMiss =
+      hasRiskZone && (outcome === 'great' || outcome === 'success') && Math.random() < 0.25;
+
+    const duration = isSafeZone ? 560 : 950;
+    const start = performance.now();
+    let lastTickPct = -10;
+
+    rolling = true;
+    skipRollRequested = false;
+
+    await new Promise<void>((resolve) => {
+      const frame = (now: number) => {
+        if (skipRollRequested || !deps.container.contains(cursorEl)) {
+          cursorEl.style.left = `${targetPct}%`;
+          resolve();
+          return;
+        }
+        const elapsed = now - start;
+        const t = Math.min(1, elapsed / duration);
+        let pct: number;
+
+        if (useNearMiss) {
+          const dangerEdge = Math.min(96, (pool.great + pool.success + pool.hold) / 10 + 4);
+          if (t < 0.82) {
+            pct = cubicEaseOut(t / 0.82) * dangerEdge;
+          } else {
+            const backT = (t - 0.82) / 0.18;
+            pct = dangerEdge + (targetPct - dangerEdge) * cubicEaseOut(backT);
+          }
+        } else {
+          pct = cubicEaseOut(t) * targetPct;
+        }
+
+        cursorEl.style.left = `${Math.max(0, Math.min(100, pct))}%`;
+        if (Math.abs(pct - lastTickPct) >= 9) {
+          lastTickPct = pct;
+          forgeSfx('cursorTick');
+        }
+
+        if (t >= 1) {
+          resolve();
+        } else {
+          requestAnimationFrame(frame);
+        }
+      };
+      requestAnimationFrame(frame);
+    });
+    rolling = false;
+  }
+
+  async function playOutcomeJuice(resData: {
+    outcome: ForgeOutcome;
+    prevLevel: number;
+    newLevel: number;
+    triggeredFrenzy: boolean;
+    protectedBreak: boolean;
+    steadiedDamage: boolean;
+  }): Promise<void> {
+    const stageEl = deps.container.querySelector<HTMLElement>('.forge-card-stage');
+    const cardEl = deps.container.querySelector<HTMLElement>('.forge-tcg-card');
+    const sealEl = deps.container.querySelector<HTMLElement>('.forge-seal');
+    const frenzyBarEl = deps.container.querySelector<HTMLElement>('.forge-frenzy-conduit');
+
+    if (resData.protectedBreak) {
+      if (!speedMode) await waitMs(400);
+      stageEl?.classList.add('vfx-protect-block');
+      forgeSfx('protectBlock');
+      forgeHaptic([35, 30, 20]);
+      spawnEmberBurst(cardEl, frenzyBarEl, 1);
+      await waitMs(480);
+      stageEl?.classList.remove('vfx-protect-block');
+      return;
+    }
+
+    if (resData.steadiedDamage) {
+      if (!speedMode) await waitMs(350);
+      stageEl?.classList.add('vfx-steady-block');
+      forgeSfx('steadyBlock');
+      forgeHaptic([45, 40, 45]);
+      spawnEmberBurst(cardEl, frenzyBarEl, 1);
+      await waitMs(440);
+      stageEl?.classList.remove('vfx-steady-block');
+      return;
+    }
+
+    if (resData.outcome === 'great') {
+      winCombo += 1;
+      if (!speedMode) await waitMs(120);
+      cardEl?.classList.add('vfx-great');
+      sealEl?.classList.add('vfx-seal-great');
+      forgeSfx('great');
+      forgeHaptic([45, 40, 25, 30, 25]);
+      await waitMs(580);
+      cardEl?.classList.remove('vfx-great');
+      sealEl?.classList.remove('vfx-seal-great');
+    } else if (resData.outcome === 'success') {
+      winCombo += 1;
+      cardEl?.classList.add('vfx-success');
+      sealEl?.classList.add('vfx-seal-bounce');
+      forgeSfx('success', winCombo);
+      forgeHaptic(30);
+      await waitMs(380);
+      cardEl?.classList.remove('vfx-success');
+      sealEl?.classList.remove('vfx-seal-bounce');
+    } else if (resData.outcome === 'hold') {
+      cardEl?.classList.add('vfx-hold');
+      forgeSfx('hold');
+      forgeHaptic(15);
+      spawnEmberBurst(cardEl, frenzyBarEl, 1);
+      await waitMs(320);
+      cardEl?.classList.remove('vfx-hold');
+    } else if (resData.outcome === 'damage') {
+      winCombo = 0;
+      cardEl?.classList.add('vfx-damage');
+      forgeSfx('damage');
+      forgeHaptic(40);
+      spawnEmberBurst(cardEl, frenzyBarEl, 1);
+      await waitMs(380);
+      cardEl?.classList.remove('vfx-damage');
+    } else if (resData.outcome === 'break') {
+      winCombo = 0;
+      cardEl?.classList.add('vfx-break');
+      sealEl?.classList.add('vfx-seal-shatter');
+      forgeSfx('break');
+      forgeHaptic([30, 20, 40, 20, 90]);
+      await waitMs(560);
+      cardEl?.classList.remove('vfx-break');
+      sealEl?.classList.remove('vfx-seal-shatter');
+    }
   }
 
   async function doStrike(): Promise<void> {
@@ -127,11 +365,14 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
       return;
     }
 
+    const isFrenzy = (forge.frenzyLeft[selectedKey] ?? 0) > 0;
     const opts = {
       lucky: useLucky && forge.items.lucky > 0,
       steady: useSteady && forge.items.steady > 0,
       protect: useProtect && forge.items.protect > 0,
     };
+    const rollPool = forgeEffectivePool(lv, { frenzy: isFrenzy, lucky: opts.lucky });
+    const isSafeZone = rollPool.damage === 0 && rollPool.break === 0;
 
     busy = true;
     render();
@@ -152,16 +393,26 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
         const res = applyForgeStrike(save, selectedKey, opts);
         if (!res.ok) {
           setStatus(res.message, 'err');
+          busy = false;
+          render();
           return;
         }
         resData = res.data;
       }
 
-      if ((save.forge?.items.lucky ?? 0) <= 0) useLucky = false;
-      if ((save.forge?.items.steady ?? 0) <= 0) useSteady = false;
-      if ((save.forge?.items.protect ?? 0) <= 0) useProtect = false;
+      const displayOutcome: ForgeOutcome = resData.protectedBreak
+        ? 'break'
+        : resData.steadiedDamage
+          ? 'damage'
+          : resData.outcome;
 
-      deps.sfx(resData.outcome === 'great' || resData.outcome === 'success' ? 'flip' : 'tick');
+      await animateDestinyCursor(rollPool, displayOutcome, isSafeZone);
+      await playOutcomeJuice(resData);
+
+      const latestForge = ensureForgeState(save);
+      if (!autoRearm || (latestForge.items.lucky ?? 0) <= 0) useLucky = false;
+      if (!autoRearm || (latestForge.items.steady ?? 0) <= 0) useSteady = false;
+      if (!autoRearm || (latestForge.items.protect ?? 0) <= 0) useProtect = false;
 
       const tag = `[${OUTCOME_LABEL[resData.outcome]}]`;
       let msg = '';
@@ -175,21 +426,21 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
         kind = 'warn';
       } else if (resData.outcome === 'damage') {
         if (resData.steadiedDamage) {
-          msg = `${tag} 稳固钉生效，免除掉级！当前 +${resData.newLevel}`;
+          msg = `${tag} 稳固钉格挡生效，免除掉级！当前 +${resData.newLevel}`;
           kind = 'warn';
         } else {
           msg = `${tag} 等级 -1，当前 +${resData.newLevel}`;
           kind = 'err';
         }
       } else if (resData.protectedBreak) {
-        msg = `${tag} 防碎符生效，完全免疫崩解！等级维持 +${resData.newLevel}`;
+        msg = `${tag} 防碎符替身挡灾！等级维持 +${resData.newLevel}`;
         kind = 'warn';
       } else {
-        msg = `${tag} 强化归零！等级重置为 +0`;
+        msg = `${tag} 印章碎裂归零！等级重置为 +0`;
         kind = 'err';
       }
       if (resData.triggeredFrenzy) {
-        msg += ' 🔥 已触发 5 次狂热免碎窗口！';
+        msg += ' 🔥 狂热窗口开启（5 锤免碎）！';
       }
       setStatus(msg, kind);
       syncAfterMutation();
@@ -197,14 +448,23 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
       setStatus(err instanceof Error ? err.message : '强化失败', 'err');
     } finally {
       busy = false;
+      rolling = false;
       render();
     }
   }
 
   async function doSpark(): Promise<void> {
     if (busy || !selectedKey) return;
+    const forge = ensureForgeState(save);
+    if ((forge.frenzyLeft[selectedKey] ?? 0) > 0 || (forge.items.spark ?? 0) <= 0) return;
+
     busy = true;
-    render();
+    const sparkBtn = deps.container.querySelector<HTMLElement>('[data-forge-action="spark"]');
+    const conduitEl = deps.container.querySelector<HTMLElement>('.forge-frenzy-conduit');
+    spawnEmberBurst(sparkBtn, conduitEl, 4);
+    forgeSfx('spark');
+    forgeHaptic([25, 35, 25, 35, 25, 35, 40]);
+
     try {
       let triggered = false;
       let streak = 0;
@@ -222,9 +482,10 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
         triggered = res.data.triggeredFrenzy;
         streak = res.data.streak;
       }
-      deps.sfx('flip');
       setStatus(
-        triggered ? '已注入狂热火种，成功激活 5 次狂热免碎窗口！' : `已注入狂热火种，当前充能 ${streak} / ${FORGE_FRENZY_TARGET}`,
+        triggered
+          ? '🔥 4 团流火注入，狂热免碎窗口激活！'
+          : `🔥 狂热火种注入 +4，当前充能 ${streak} / ${FORGE_FRENZY_TARGET}`,
         'ok',
       );
       syncAfterMutation();
@@ -254,12 +515,13 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
         }
         lv = res.data.transferredLevel;
       }
-      deps.sfx('flip');
+      forgeSfx('inherit');
+      forgeHaptic([30, 40, 60]);
       const targetName = deps.nameOf(loadCollectedPerson(inheritTargetKey));
       selectedKey = inheritTargetKey;
-      inheritMode = false;
+      inheritDrawerOpen = false;
       inheritTargetKey = '';
-      setStatus(`传承成功！${targetName} 已继承强化等级 +${lv}`, 'ok');
+      setStatus(`✨ 虹彩传承完成！${targetName} 已继承强化等级 +${lv}`, 'ok');
       syncAfterMutation();
     } catch (err) {
       setStatus(err instanceof Error ? err.message : '等级传承失败', 'err');
@@ -351,6 +613,75 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
     }
   }
 
+  function clearHoldCharge(): void {
+    if (holdTimer !== null) {
+      cancelAnimationFrame(holdTimer);
+      holdTimer = null;
+    }
+    forgeChargeStop();
+    isHolding = false;
+    holdProgress = 0;
+    const btn = deps.container.querySelector<HTMLElement>('[data-forge-action="strike"]');
+    const stageEl = deps.container.querySelector<HTMLElement>('.forge-card-stage');
+    btn?.classList.remove('is-charging');
+    btn?.style.removeProperty('--charge');
+    stageEl?.classList.remove('is-charging');
+  }
+
+  function startHoldCharge(): void {
+    if (busy || !selectedKey) return;
+    const forge = ensureForgeState(save);
+    const lv = getForgeLevel(save, selectedKey);
+    const cost = forgeStrikeCost(lv);
+    if (forge.materials < cost) {
+      setStatus(`淬火石不足（需要 ${cost}）`, 'err');
+      render();
+      return;
+    }
+
+    const isFrenzy = (forge.frenzyLeft[selectedKey] ?? 0) > 0;
+    const effPool = forgeEffectivePool(lv, {
+      frenzy: isFrenzy,
+      lucky: useLucky && forge.items.lucky > 0,
+    });
+    const isSafeZone = effPool.damage === 0 && effPool.break === 0;
+
+    if (isSafeZone || speedMode) {
+      void doStrike();
+      return;
+    }
+
+    isHolding = true;
+    holdStartAt = performance.now();
+    holdProgress = 0;
+    forgeChargeStart();
+
+    const btn = deps.container.querySelector<HTMLElement>('[data-forge-action="strike"]');
+    const stageEl = deps.container.querySelector<HTMLElement>('.forge-card-stage');
+    btn?.classList.add('is-charging');
+    stageEl?.classList.add('is-charging');
+
+    const tick = (now: number) => {
+      if (!isHolding) return;
+      const elapsed = now - holdStartAt;
+      holdProgress = Math.min(1, elapsed / 750);
+      btn?.style.setProperty('--charge', `${Math.round(holdProgress * 100)}%`);
+      if (holdProgress >= 1) {
+        clearHoldCharge();
+        void doStrike();
+      } else {
+        holdTimer = requestAnimationFrame(tick);
+      }
+    };
+    holdTimer = requestAnimationFrame(tick);
+  }
+
+  function releaseHoldCharge(): void {
+    if (!isHolding) return;
+    clearHoldCharge();
+    void doStrike();
+  }
+
   function renderStrikeTab(): string {
     const forge = ensureForgeState(save);
     const keys = sortedOwnedKeys();
@@ -366,118 +697,131 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
     const frenzyLeft = forge.frenzyLeft[selectedKey] ?? 0;
     const isFrenzy = frenzyLeft > 0;
 
+    const luckyOn = useLucky && forge.items.lucky > 0;
+    const steadyOn = useSteady && forge.items.steady > 0;
+    const protectOn = useProtect && forge.items.protect > 0;
+
     const effPool = forgeEffectivePool(lv, {
       frenzy: isFrenzy,
-      lucky: useLucky && forge.items.lucky > 0,
+      lucky: luckyOn,
     });
 
     const pct = (n: number) => `${(n / 10).toFixed(1).replace(/\.0$/, '')}%`;
 
-    const cardOptions = keys
-      .map((k) => {
-        const p = loadCollectedPerson(k);
-        const r = RARITIES[p.tier] ?? RARITIES[0]!;
-        const kLv = getForgeLevel(save, k);
-        const lvStr = kLv > 0 ? ` +${kLv}` : '';
-        return `<option value="${esc(k)}"${k === selectedKey ? ' selected' : ''}>[${r.label}] ${esc(deps.nameOf(p))}${lvStr}</option>`;
-      })
-      .join('');
+    const segments = Array.from({ length: FORGE_FRENZY_TARGET }, (_, i) => {
+      const filled = isFrenzy || i < streak;
+      return `<i class="conduit-seg${filled ? ' is-filled' : ''}${isFrenzy ? ' is-fever' : ''}"></i>`;
+    }).join('');
 
-    const inheritOptions = keys
-      .filter((k) => k !== selectedKey)
-      .map((k) => {
-        const p = loadCollectedPerson(k);
-        const r = RARITIES[p.tier] ?? RARITIES[0]!;
-        const kLv = getForgeLevel(save, k);
-        const lvStr = kLv > 0 ? ` +${kLv}` : '';
-        return `<option value="${esc(k)}"${k === inheritTargetKey ? ' selected' : ''}>[${r.label}] ${esc(deps.nameOf(p))}${lvStr}</option>`;
-      })
-      .join('');
-
-    const frenzyPercent = isFrenzy ? 100 : Math.min(100, Math.round((streak / FORGE_FRENZY_TARGET) * 100));
+    const unprotectedRisk = !isFrenzy && effPool.break > 0 && !protectOn;
+    let strikeBtnLabel = `按住蓄力 / 点击强化 (${cost}💎)`;
+    if (busy) strikeBtnLabel = '命运轮转中...';
+    else if (isFrenzy) strikeBtnLabel = `🔥 狂热强化 · 免碎 (${cost}💎)`;
+    else if (unprotectedRisk) strikeBtnLabel = `强化 · 无防护 (${cost}💎)`;
+    else if (effPool.damage === 0 && effPool.break === 0) strikeBtnLabel = `点击强化 (${cost}💎)`;
 
     return `
-      <div class="forge-card">
-        <div class="forge-row">
-          <label class="forge-label" for="forgeCardSelect">目标卡片</label>
-          <select id="forgeCardSelect" class="forge-select">${cardOptions}</select>
+      <div class="forge-workbench${isFrenzy ? ' is-fever' : ''}">
+        <div class="forge-stage-top">
+          <button type="button" class="forge-float-btn" data-forge-action="open-inherit" ${busy || lv <= 0 || keys.length < 2 ? 'disabled' : ''}>
+            ⇄ 传承
+          </button>
+          <button type="button" class="forge-float-btn" data-forge-action="open-picker" ${busy ? 'disabled' : ''}>
+            更换卡片 ▾
+          </button>
         </div>
-        <div class="forge-target-summary">
-          <span class="forge-rarity badge-${rarity.key}">${rarity.label}</span>
-          <strong class="forge-target-name">${esc(deps.nameOf(person))}</strong>
-          <span class="forge-lv-pill">+${lv}</span>
+
+        <div class="forge-card-stage">
+          <div class="forge-tcg-card rarity-${rarity.key}${protectOn ? ' has-protect' : ''}${steadyOn ? ' has-steady' : ''}${lv >= 10 ? ' has-stars' : ''}">
+            <div class="forge-tcg-foil"></div>
+            ${protectOn ? `<span class="forge-attach-protect${attachProtectAnim ? ' anim-in' : ''}" title="防碎符护膜已贴合">🛡</span>` : ''}
+            <div class="forge-tcg-art">
+              <canvas id="forgeCardCanvas" width="336" height="176" aria-hidden="true"></canvas>
+            </div>
+            <div class="forge-tcg-info">
+              <span class="forge-rarity badge-${rarity.key}">${rarity.label}</span>
+              <strong class="forge-tcg-name">${esc(deps.nameOf(person))}</strong>
+            </div>
+            ${steadyOn ? `<span class="forge-attach-pin${attachPinAnim ? ' anim-in' : ''}" title="稳固钉已铆入">📌</span>` : ''}
+            <div class="forge-crack-overlay" aria-hidden="true"></div>
+          </div>
+
+          <div class="forge-seal ${sealTierClass(lv)}" title="当前强化等级 +${lv}">
+            <span class="forge-seal-inner">+${lv}</span>
+          </div>
+        </div>
+
+        <div class="forge-frenzy-conduit${isFrenzy ? ' is-fever' : ''}">
+          <div class="forge-frenzy-label">
+            ${
+              isFrenzy
+                ? `<span class="forge-frenzy-hot">🔥 狂热模式：剩余 ${frenzyLeft} 锤 0% 崩解/掉级！</span>`
+                : `<span>⚡ 狂热充能</span><strong>${streak} / ${FORGE_FRENZY_TARGET}</strong>`
+            }
+          </div>
+          <div class="conduit-track">${segments}</div>
         </div>
       </div>
 
-      <div class="forge-card">
-        <div class="forge-frenzy-head">
-          ${
-            isFrenzy
-              ? `<span class="forge-frenzy-hot">🔥 狂热生效中：剩余 ${frenzyLeft} 锤 0% 崩解/掉级！</span>`
-              : `<span>狂热充能：<strong>${streak} / ${FORGE_FRENZY_TARGET}</strong></span>`
-          }
+      <div class="forge-card forge-track-panel">
+        <div class="forge-track-head">
+          <span>▼ 命运签轨</span>
+          ${luckyOn ? '<em class="forge-lucky-tag">🏷 改签符已扩张</em>' : ''}
         </div>
-        <div class="forge-progress-track">
-          <div class="forge-progress-fill${isFrenzy ? ' is-frenzy' : ''}" style="width:${frenzyPercent}%"></div>
-        </div>
-      </div>
-
-      <div class="forge-card">
-        <div class="forge-pool-bar" aria-label="签池概率分布">
+        <div class="forge-destiny-track${luckyFlipAnim ? ' is-flipped' : ''}${isFrenzy ? ' is-fever' : ''}">
           <span class="seg-great" style="width:${effPool.great / 10}%"></span>
           <span class="seg-success" style="width:${effPool.success / 10}%"></span>
           <span class="seg-hold" style="width:${effPool.hold / 10}%"></span>
           <span class="seg-damage" style="width:${effPool.damage / 10}%"></span>
-          <span class="seg-break" style="width:${effPool.break / 10}%"></span>
+          <span class="seg-break${isFrenzy ? ' is-burned' : ''}" style="width:${effPool.break / 10}%"></span>
+          <i class="forge-cursor" style="left:0%"></i>
         </div>
         <div class="forge-pool-grid">
-          <div class="pool-cell seg-great"><span>大成 (+2)</span><b>${pct(effPool.great)}</b></div>
-          <div class="pool-cell seg-success"><span>精进 (+1)</span><b>${pct(effPool.success)}</b></div>
-          <div class="pool-cell seg-hold"><span>守恒 (0)</span><b>${pct(effPool.hold)}</b></div>
-          <div class="pool-cell seg-damage"><span>磨损 (-1)</span><b>${pct(effPool.damage)}</b></div>
-          <div class="pool-cell seg-break"><span>崩解 (归零)</span><b>${pct(effPool.break)}</b></div>
+          <div class="pool-cell seg-great"><span>大成+2</span><b>${pct(effPool.great)}</b></div>
+          <div class="pool-cell seg-success"><span>精进+1</span><b>${pct(effPool.success)}</b></div>
+          <div class="pool-cell seg-hold"><span>守恒0</span><b>${pct(effPool.hold)}</b></div>
+          <div class="pool-cell seg-damage"><span>磨损-1</span><b>${pct(effPool.damage)}</b></div>
+          <div class="pool-cell seg-break"><span>${isFrenzy ? '免疫' : '崩解0'}</span><b>${pct(effPool.break)}</b></div>
         </div>
       </div>
 
-      <div class="forge-card">
-        <div class="forge-checks">
-          <label class="forge-check${forge.items.lucky <= 0 ? ' is-disabled' : ''}">
-            <input type="checkbox" data-forge-opt="lucky" ${useLucky && forge.items.lucky > 0 ? 'checked' : ''} ${forge.items.lucky <= 0 ? 'disabled' : ''}>
-            <span>改签符 <em>(${forge.items.lucky})</em></span>
-          </label>
-          <label class="forge-check${forge.items.steady <= 0 ? ' is-disabled' : ''}">
-            <input type="checkbox" data-forge-opt="steady" ${useSteady && forge.items.steady > 0 ? 'checked' : ''} ${forge.items.steady <= 0 ? 'disabled' : ''}>
-            <span>稳固钉 <em>(${forge.items.steady})</em></span>
-          </label>
-          <label class="forge-check${forge.items.protect <= 0 ? ' is-disabled' : ''}">
-            <input type="checkbox" data-forge-opt="protect" ${useProtect && forge.items.protect > 0 ? 'checked' : ''} ${forge.items.protect <= 0 ? 'disabled' : ''}>
-            <span>防碎符 <em>(${forge.items.protect})</em></span>
-          </label>
-        </div>
-        <div class="forge-quick-actions">
-          <button type="button" class="forge-sub-btn" data-forge-action="spark" ${busy || forge.items.spark <= 0 || isFrenzy ? 'disabled' : ''}>
-            使用狂热火种 (${forge.items.spark})
-          </button>
-          <button type="button" class="forge-sub-btn" data-forge-action="toggle-inherit" ${busy || forge.items.inherit <= 0 || lv <= 0 || keys.length < 2 ? 'disabled' : ''}>
-            等级传承 (${forge.items.inherit})
-          </button>
-        </div>
-        ${
-          inheritMode
-            ? `<div class="forge-inherit-box">
-                <select id="forgeInheritTarget" class="forge-select">
-                  <option value="">选择接收 +${lv} 等级的目标卡...</option>
-                  ${inheritOptions}
-                </select>
-                <button type="button" class="forge-primary-btn" data-forge-action="confirm-inherit" ${busy || !inheritTargetKey ? 'disabled' : ''}>确认传承</button>
-              </div>`
-            : ''
-        }
+      <div class="forge-slots-bar">
+        <button type="button" class="forge-item-slot${luckyOn ? ' is-equipped' : ''}" data-forge-slot="lucky" ${busy || forge.items.lucky <= 0 ? 'disabled' : ''}>
+          <span class="slot-ico">🏷</span>
+          <span class="slot-name">改签符</span>
+          <span class="slot-cnt">×${forge.items.lucky}</span>
+        </button>
+        <button type="button" class="forge-item-slot${steadyOn ? ' is-equipped' : ''}" data-forge-slot="steady" ${busy || forge.items.steady <= 0 ? 'disabled' : ''}>
+          <span class="slot-ico">📌</span>
+          <span class="slot-name">稳固钉</span>
+          <span class="slot-cnt">×${forge.items.steady}</span>
+        </button>
+        <button type="button" class="forge-item-slot${protectOn ? ' is-equipped' : ''}" data-forge-slot="protect" ${busy || forge.items.protect <= 0 ? 'disabled' : ''}>
+          <span class="slot-ico">🛡</span>
+          <span class="slot-name">防碎符</span>
+          <span class="slot-cnt">×${forge.items.protect}</span>
+        </button>
+        <button type="button" class="forge-item-slot is-spark" data-forge-action="spark" ${busy || forge.items.spark <= 0 || isFrenzy ? 'disabled' : ''}>
+          <span class="slot-ico">🔥</span>
+          <span class="slot-name">火种</span>
+          <span class="slot-cnt">×${forge.items.spark}</span>
+        </button>
       </div>
 
-      <div class="forge-action-footer">
-        <button type="button" class="forge-primary-btn" data-forge-action="strike" ${busy || forge.materials < cost ? 'disabled' : ''}>
-          ${busy ? '锻造中...' : `强化（消耗 ${cost} 淬火石）`}
+      <div class="forge-bottom-bar">
+        <button type="button" class="forge-speed-btn${speedMode ? ' is-on' : ''}" data-forge-action="toggle-speed" title="极速模式：跳过游标动画">
+          ⚡极速
+        </button>
+        <button type="button" class="forge-speed-btn${autoRearm ? ' is-on' : ''}" data-forge-action="toggle-rearm" title="自动续装已选道具">
+          ↻续装
+        </button>
+        <button
+          type="button"
+          class="forge-primary-btn${isFrenzy ? ' is-fever' : ''}${unprotectedRisk ? ' is-risk' : ''}"
+          data-forge-action="strike"
+          ${busy || forge.materials < cost ? 'disabled' : ''}
+        >
+          ${strikeBtnLabel}
         </button>
       </div>
     `;
@@ -577,12 +921,106 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
     `;
   }
 
+  function renderDrawers(): string {
+    const keys = sortedOwnedKeys();
+    if (pickerOpen) {
+      const itemsHtml = keys
+        .slice(0, 150)
+        .map((k) => {
+          const p = loadCollectedPerson(k);
+          const r = RARITIES[p.tier] ?? RARITIES[0]!;
+          const kLv = getForgeLevel(save, k);
+          return `
+            <button type="button" class="forge-picker-item${k === selectedKey ? ' is-active' : ''}" data-pick-card="${esc(k)}">
+              <span class="forge-rarity badge-${r.key}">${r.label}</span>
+              <span class="forge-convert-name">${esc(deps.nameOf(p))}</span>
+              <span class="forge-seal-mini ${sealTierClass(kLv)}">+${kLv}</span>
+            </button>
+          `;
+        })
+        .join('');
+      return `
+        <div class="forge-drawer-backdrop" data-forge-action="close-drawers">
+          <div class="forge-drawer" onclick="event.stopPropagation()">
+            <div class="forge-drawer-head">
+              <h3>选择强化卡片</h3>
+              <button type="button" class="forge-sub-btn" data-forge-action="close-drawers">关闭</button>
+            </div>
+            <div class="forge-picker-list">${itemsHtml}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (inheritDrawerOpen && selectedKey) {
+      const forge = ensureForgeState(save);
+      const sourcePerson = loadCollectedPerson(selectedKey);
+      const sourceR = RARITIES[sourcePerson.tier] ?? RARITIES[0]!;
+      const sourceLv = getForgeLevel(save, selectedKey);
+      const targetPerson = inheritTargetKey ? loadCollectedPerson(inheritTargetKey) : null;
+      const targetR = targetPerson ? (RARITIES[targetPerson.tier] ?? RARITIES[0]!) : null;
+      const targetOptions = keys
+        .filter((k) => k !== selectedKey)
+        .map((k) => {
+          const p = loadCollectedPerson(k);
+          const r = RARITIES[p.tier] ?? RARITIES[0]!;
+          const kLv = getForgeLevel(save, k);
+          return `<option value="${esc(k)}"${k === inheritTargetKey ? ' selected' : ''}>[${r.label}] ${esc(deps.nameOf(p))} (+${kLv})</option>`;
+        })
+        .join('');
+
+      return `
+        <div class="forge-drawer-backdrop" data-forge-action="close-drawers">
+          <div class="forge-drawer" onclick="event.stopPropagation()">
+            <div class="forge-drawer-head">
+              <h3>⇄ 等级传承（消耗 1 枚传承铭石 · 余 ${forge.items.inherit}）</h3>
+              <button type="button" class="forge-sub-btn" data-forge-action="close-drawers">关闭</button>
+            </div>
+            <div class="forge-inherit-stage">
+              <div class="forge-mini-card">
+                <span class="forge-rarity badge-${sourceR.key}">${sourceR.label}</span>
+                <strong>${esc(deps.nameOf(sourcePerson))}</strong>
+                <span class="forge-seal-mini ${sealTierClass(sourceLv)}">+${sourceLv} → +0</span>
+              </div>
+              <span class="forge-inherit-arrow">━━▶</span>
+              <div class="forge-mini-card${targetPerson ? '' : ' is-empty'}">
+                ${
+                  targetPerson && targetR
+                    ? `<span class="forge-rarity badge-${targetR.key}">${targetR.label}</span>
+                       <strong>${esc(deps.nameOf(targetPerson))}</strong>
+                       <span class="forge-seal-mini ${sealTierClass(sourceLv)}">继承 +${sourceLv}</span>`
+                    : '<span>请选择目标卡</span>'
+                }
+              </div>
+            </div>
+            <select id="forgeInheritTarget" class="forge-select">
+              <option value="">选择接收 +${sourceLv} 等级的目标卡...</option>
+              ${targetOptions}
+            </select>
+            <button type="button" class="forge-primary-btn" data-forge-action="confirm-inherit" ${busy || forge.items.inherit <= 0 || !inheritTargetKey ? 'disabled' : ''}>
+              ${forge.items.inherit <= 0 ? '传承铭石不足（需在转化台兑换）' : `确认无损传承 (+${sourceLv})`}
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    return '';
+  }
+
   function render(): void {
     if (!isVisible()) return;
     ensureValidSelection();
     const forge = ensureForgeState(save);
     const statusHtml = statusText
       ? `<div class="forge-status${statusKind ? ` is-${statusKind}` : ''}">${esc(statusText)}</div>`
+      : '';
+
+    const expandedHtml = resExpanded
+      ? `<div class="forge-res-expand">
+           <span>持有：改签符 ${forge.items.lucky} · 稳固钉 ${forge.items.steady} · 防碎符 ${forge.items.protect} · 火种 ${forge.items.spark} · 传承石 ${forge.items.inherit}</span>
+           <button type="button" class="forge-sub-btn" data-forge-tab="convert">前往兑换道具 →</button>
+         </div>`
       : '';
 
     deps.container.innerHTML = `
@@ -595,44 +1033,83 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
           </div>
         </div>
 
-        <div class="forge-res-bar">
-          <span>淬火石: <b>${forge.materials.toLocaleString()}</b></span>
-          <span>防碎符: <b>${forge.items.protect}</b></span>
-          <span>改签符: <b>${forge.items.lucky}</b></span>
-          <span>稳固钉: <b>${forge.items.steady}</b></span>
-          <span>火种: <b>${forge.items.spark}</b></span>
-          <span>传承石: <b>${forge.items.inherit}</b></span>
-        </div>
+        <button type="button" class="forge-res-bar is-compact" data-forge-action="toggle-res" title="点击展开资源详情或快捷兑换">
+          <span>💎 <b>${forge.materials.toLocaleString()}</b></span>
+          <span>🛡 <b>${forge.items.protect}</b></span>
+          <span>🏷 <b>${forge.items.lucky}</b></span>
+          <span>📌 <b>${forge.items.steady}</b></span>
+          <span>🔥 <b>${forge.items.spark}</b></span>
+          <span>🔮 <b>${forge.items.inherit}</b></span>
+          <span class="res-caret">${resExpanded ? '▴' : '▾'}</span>
+        </button>
+        ${expandedHtml}
 
         ${statusHtml}
         ${activeTab === 'strike' ? renderStrikeTab() : renderConvertTab()}
+        ${renderDrawers()}
       </div>
     `;
+
+    const canvas = deps.container.querySelector<HTMLCanvasElement>('#forgeCardCanvas');
+    if (canvas && selectedKey) {
+      portrait(canvas, loadCollectedPerson(selectedKey));
+    }
+
+    luckyFlipAnim = false;
+    attachPinAnim = false;
+    attachProtectAnim = false;
   }
+
+  deps.container.addEventListener('pointermove', (event) => {
+    const cardEl = (event.target as Element | null)?.closest<HTMLElement>('.forge-tcg-card');
+    if (!cardEl) return;
+    const rect = cardEl.getBoundingClientRect();
+    const rx = ((event.clientY - rect.top) / rect.height - 0.5) * -14;
+    const ry = ((event.clientX - rect.left) / rect.width - 0.5) * 14;
+    const mx = ((event.clientX - rect.left) / rect.width) * 100;
+    const my = ((event.clientY - rect.top) / rect.height) * 100;
+    cardEl.style.setProperty('--rx', `${rx.toFixed(2)}deg`);
+    cardEl.style.setProperty('--ry', `${ry.toFixed(2)}deg`);
+    cardEl.style.setProperty('--mx', `${mx.toFixed(1)}%`);
+    cardEl.style.setProperty('--my', `${my.toFixed(1)}%`);
+  });
+
+  deps.container.addEventListener(
+    'pointerleave',
+    (event) => {
+      const cardEl = (event.target as Element | null)?.closest<HTMLElement>('.forge-tcg-card');
+      if (!cardEl) return;
+      cardEl.style.setProperty('--rx', '0deg');
+      cardEl.style.setProperty('--ry', '0deg');
+    },
+    true,
+  );
+
+  deps.container.addEventListener('pointerdown', (event) => {
+    const btn = (event.target as Element | null)?.closest<HTMLButtonElement>('[data-forge-action="strike"]');
+    if (btn && !btn.disabled && !rolling) {
+      event.preventDefault();
+      startHoldCharge();
+      return;
+    }
+    if (rolling) {
+      skipRollRequested = true;
+    }
+  });
+
+  deps.container.addEventListener('pointerup', () => {
+    if (isHolding) releaseHoldCharge();
+  });
+
+  deps.container.addEventListener('pointercancel', () => {
+    if (isHolding) clearHoldCharge();
+  });
 
   deps.container.addEventListener('change', (event) => {
     const target = event.target as HTMLElement | null;
     if (!target) return;
-    if (target.id === 'forgeCardSelect') {
-      selectedKey = (target as HTMLSelectElement).value;
-      inheritMode = false;
-      inheritTargetKey = '';
-      setStatus('');
-      deps.sfx('tick');
-      render();
-      return;
-    }
     if (target.id === 'forgeInheritTarget') {
       inheritTargetKey = (target as HTMLSelectElement).value;
-      render();
-      return;
-    }
-    if (target instanceof HTMLInputElement && target.dataset.forgeOpt) {
-      const opt = target.dataset.forgeOpt;
-      if (opt === 'lucky') useLucky = target.checked;
-      else if (opt === 'steady') useSteady = target.checked;
-      else if (opt === 'protect') useProtect = target.checked;
-      deps.sfx('tick');
       render();
     }
   });
@@ -641,15 +1118,60 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
     const target = event.target as Element | null;
     if (!target) return;
 
-    const tabBtn = target.closest<HTMLButtonElement>('[data-forge-tab]');
+    const tabBtn = target.closest<HTMLElement>('[data-forge-tab]');
     if (tabBtn) {
       const next = tabBtn.dataset.forgeTab as 'strike' | 'convert';
       if (next !== activeTab) {
         activeTab = next;
+        resExpanded = false;
         setStatus('');
         deps.sfx('tick');
         render();
       }
+      return;
+    }
+
+    const slotBtn = target.closest<HTMLButtonElement>('[data-forge-slot]');
+    if (slotBtn && !slotBtn.disabled) {
+      const slot = slotBtn.dataset.forgeSlot as 'lucky' | 'steady' | 'protect';
+      if (slot === 'lucky') {
+        useLucky = !useLucky;
+        if (useLucky) {
+          luckyFlipAnim = true;
+          forgeSfx('attachLucky');
+        } else {
+          deps.sfx('tick');
+        }
+      } else if (slot === 'steady') {
+        useSteady = !useSteady;
+        if (useSteady) {
+          attachPinAnim = true;
+          forgeSfx('attachPin');
+          forgeHaptic(20);
+        } else {
+          deps.sfx('tick');
+        }
+      } else if (slot === 'protect') {
+        useProtect = !useProtect;
+        if (useProtect) {
+          attachProtectAnim = true;
+          forgeSfx('attachProtect');
+        } else {
+          deps.sfx('tick');
+        }
+      }
+      render();
+      return;
+    }
+
+    const pickCardBtn = target.closest<HTMLButtonElement>('[data-pick-card]');
+    if (pickCardBtn) {
+      selectedKey = pickCardBtn.dataset.pickCard!;
+      pickerOpen = false;
+      inheritTargetKey = '';
+      setStatus('');
+      deps.sfx('tick');
+      render();
       return;
     }
 
@@ -681,18 +1203,36 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
       return;
     }
 
-    const actionBtn = target.closest<HTMLButtonElement>('[data-forge-action]');
+    const actionBtn = target.closest<HTMLElement>('[data-forge-action]');
     if (!actionBtn) return;
     const action = actionBtn.dataset.forgeAction;
-    if (action === 'strike') {
-      void doStrike();
-    } else if (action === 'spark') {
-      void doSpark();
-    } else if (action === 'toggle-inherit') {
-      inheritMode = !inheritMode;
+    if (action === 'toggle-res') {
+      resExpanded = !resExpanded;
+      deps.sfx('tick');
+      render();
+    } else if (action === 'open-picker') {
+      pickerOpen = true;
+      deps.sfx('tick');
+      render();
+    } else if (action === 'open-inherit') {
+      inheritDrawerOpen = true;
       inheritTargetKey = '';
       deps.sfx('tick');
       render();
+    } else if (action === 'close-drawers') {
+      pickerOpen = false;
+      inheritDrawerOpen = false;
+      render();
+    } else if (action === 'toggle-speed') {
+      speedMode = !speedMode;
+      deps.sfx('tick');
+      render();
+    } else if (action === 'toggle-rearm') {
+      autoRearm = !autoRearm;
+      deps.sfx('tick');
+      render();
+    } else if (action === 'spark') {
+      void doSpark();
     } else if (action === 'confirm-inherit') {
       void doInherit();
     } else if (action === 'pick-nr') {
