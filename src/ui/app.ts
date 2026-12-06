@@ -579,6 +579,30 @@ export async function bootApp(
 
   let lastPastOwnerOverride: string | undefined;
 
+  function renderCardInto(targetEl: HTMLElement, p: PersonSnapshot): void {
+    const shown = tagsPerRow();
+    const tags =
+      p.tags.slice(0, shown).map(tagMarkup).join('') +
+      (p.tags.length > shown ? `<button class="ability-more" data-more-tags>查看更多<b>${p.tags.length}</b></button>` : '');
+    const lifeKnown = p.life !== null;
+    const lifeTier = lifespanTier(p.life);
+    const lifeRarity = RARITIES[lifeTier]!.key;
+    const origin = safe(p.nation || p.place) + (p.era ? ' · ' + p.era : '');
+    const role = p.role ? ' · ' + safe(p.role) : '';
+    const grade = RARITIES[p.tier]!.key;
+    targetEl.className = `card rarity-frame ${grade}`;
+    targetEl.innerHTML = `<div class="card-body">${[1, 2, 3].map((z) => `<i class="edge" style="--z:-${z}px"></i>`).join('')}<div class="card-inner"><div class="foil-skin" aria-hidden="true"><i></i></div>${p.tier === 3 ? `<div class="twinkles" aria-hidden="true">${'<i></i>'.repeat(11)}</div>` : ''}${p.tier === 4 ? `<div class="ur-motes" aria-hidden="true">${UR_MOTES}</div>` : ''}<div class="portrait"><canvas width="672" height="352" aria-hidden="true"></canvas><div class="portrait-meta">${serial(p)}</div></div>
+    <div class="record"><div class="record-content"><div class="name-row"><span class="rarity name-grade ${grade}">${grade}</span><h2>${safe(nameOf(p))}</h2><span class="card-score" aria-label="${p.score} 分">${p.score}</span></div><p class="origin">${birthLabel(p)}出生 · ${origin}<br>${calendar(p.year)} · ${p.female ? '女' : '男'}${role}</p>
+    <dl class="life"><div><dt>抽到时</dt><dd>${formatAge(p.age)}</dd></div><div><dt>还能活</dt><dd>${lifeKnown ? formatRemaining(p.remaining!) : '—'}</dd></div><div class="life-span ${lifeTier ? 'rare-life ' + lifeRarity : ''}"><dt><button type="button" class="life-rank-trigger" data-life-rank aria-label="一生寿命，查看寿命排名">一生寿命${badge(lifeTier)}</button></dt><dd>${lifeKnown ? formatAge(p.life!) : '未详'}</dd></div></dl>
+    ${lifeKnown ? `<div class="life-line ${lifeTier ? lifeRarity : ''}" role="progressbar" aria-label="已度过的寿命" aria-valuenow="${Math.round((100 * p.age) / p.life!)}"><i style="width:${((100 * p.age) / p.life!).toFixed(2)}%"></i></div>` : ''}
+    ${p.wish ? `<p class="wish"><b>此时的愿望</b>「${safe(p.wish)}」</p>` : ''}
+    ${radarMarkup(p.attributes)}
+    <div class="tags-heading"><strong>天赋</strong></div>${tags ? `<div class="tag-row${shown === 2 ? ' two' : ''}">${tags}</div>` : `<p class="no-rare">无</p>`}</div></div></div></div>`;
+    if (LANG !== 'zh') trNode(targetEl);
+    const baseCanvas = targetEl.querySelector<HTMLCanvasElement>('.portrait canvas');
+    if (baseCanvas) portrait(baseCanvas, p);
+  }
+
   function renderPerson(
     p: PersonSnapshot,
     source: ResultSource,
@@ -1904,6 +1928,7 @@ export async function bootApp(
     container: byId('forgeView'),
     sfx,
     nameOf,
+    renderCard: renderCardInto,
     onSaveChanged: () => {
       counters();
       renderBinder();

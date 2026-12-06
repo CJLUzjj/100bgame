@@ -20,7 +20,6 @@ import {
 } from '../../shared/rules/forge.js';
 import { loadCollectedPerson, save, storeSave } from '../core/save';
 import { forgeChargeStart, forgeChargeStop, forgeHaptic, forgeSfx } from '../render/audio';
-import { portrait } from '../render/portrait';
 import type { ForgeItemId, PersonSnapshot } from '../types';
 import type { AuthorityTransport } from './gameBridge';
 
@@ -28,6 +27,7 @@ export interface ForgeControllerDeps {
   container: HTMLElement;
   sfx: (name: 'nav' | 'tick' | 'flip') => void;
   nameOf: (p: PersonSnapshot) => string;
+  renderCard: (targetEl: HTMLElement, person: PersonSnapshot) => void;
   onSaveChanged?: () => void;
 }
 
@@ -204,6 +204,16 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
     });
   }
 
+  function triggerGachaFlash(glow: string, glow2: string): void {
+    const flashEl = document.getElementById('flash');
+    if (!flashEl) return;
+    flashEl.style.setProperty('--glow', glow);
+    flashEl.style.setProperty('--glow2', glow2);
+    flashEl.classList.remove('go');
+    void flashEl.offsetWidth;
+    flashEl.classList.add('go');
+  }
+
   function spawnEmberBurst(fromEl: HTMLElement | null, toEl: HTMLElement | null, count = 1): void {
     const shell = deps.container.querySelector<HTMLElement>('.forge-shell');
     if (!shell || !fromEl || !toEl) return;
@@ -301,49 +311,66 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
   }): Promise<void> {
     const stageEl = deps.container.querySelector<HTMLElement>('.forge-card-stage');
     const cardEl = deps.container.querySelector<HTMLElement>('.forge-tcg-card');
+    const realCardEl = deps.container.querySelector<HTMLElement>('#forgeRealCard');
     const sealEl = deps.container.querySelector<HTMLElement>('.forge-seal');
     const frenzyBarEl = deps.container.querySelector<HTMLElement>('.forge-frenzy-conduit');
 
     if (resData.protectedBreak) {
       if (!speedMode) await waitMs(400);
       stageEl?.classList.add('vfx-protect-block');
+      realCardEl?.classList.add('foil');
+      triggerGachaFlash('#7ac8ff', '#eef8ff');
       forgeSfx('protectBlock');
       forgeHaptic([35, 30, 20]);
       spawnEmberBurst(cardEl, frenzyBarEl, 1);
-      await waitMs(480);
+      await waitMs(520);
       stageEl?.classList.remove('vfx-protect-block');
+      realCardEl?.classList.remove('foil');
       return;
     }
 
     if (resData.steadiedDamage) {
       if (!speedMode) await waitMs(350);
       stageEl?.classList.add('vfx-steady-block');
+      realCardEl?.classList.add('foil');
+      triggerGachaFlash('#f2c56a', '#fff6d6');
       forgeSfx('steadyBlock');
       forgeHaptic([45, 40, 45]);
       spawnEmberBurst(cardEl, frenzyBarEl, 1);
-      await waitMs(440);
+      await waitMs(480);
       stageEl?.classList.remove('vfx-steady-block');
+      realCardEl?.classList.remove('foil');
       return;
     }
 
     if (resData.outcome === 'great') {
       winCombo += 1;
       if (!speedMode) await waitMs(120);
+      stageEl?.classList.add('vfx-halo-great');
       cardEl?.classList.add('vfx-great');
+      realCardEl?.classList.add('foil');
       sealEl?.classList.add('vfx-seal-great');
+      triggerGachaFlash('#ffb833', '#fff7d4');
       forgeSfx('great');
       forgeHaptic([45, 40, 25, 30, 25]);
-      await waitMs(580);
+      await waitMs(650);
+      stageEl?.classList.remove('vfx-halo-great');
       cardEl?.classList.remove('vfx-great');
+      realCardEl?.classList.remove('foil');
       sealEl?.classList.remove('vfx-seal-great');
     } else if (resData.outcome === 'success') {
       winCombo += 1;
+      stageEl?.classList.add('vfx-halo-success');
       cardEl?.classList.add('vfx-success');
+      realCardEl?.classList.add('foil');
       sealEl?.classList.add('vfx-seal-bounce');
+      triggerGachaFlash('#57d694', '#e8fff2');
       forgeSfx('success', winCombo);
       forgeHaptic(30);
-      await waitMs(380);
+      await waitMs(520);
+      stageEl?.classList.remove('vfx-halo-success');
       cardEl?.classList.remove('vfx-success');
+      realCardEl?.classList.remove('foil');
       sealEl?.classList.remove('vfx-seal-bounce');
     } else if (resData.outcome === 'hold') {
       cardEl?.classList.add('vfx-hold');
@@ -641,9 +668,11 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
     holdProgress = 0;
     const btn = deps.container.querySelector<HTMLElement>('[data-forge-action="strike"]');
     const stageEl = deps.container.querySelector<HTMLElement>('.forge-card-stage');
+    const realCardEl = deps.container.querySelector<HTMLElement>('#forgeRealCard');
     btn?.classList.remove('is-charging');
     btn?.style.removeProperty('--charge');
     stageEl?.classList.remove('is-charging');
+    realCardEl?.classList.remove('foil');
   }
 
   function startHoldCharge(): void {
@@ -676,8 +705,10 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
 
     const btn = deps.container.querySelector<HTMLElement>('[data-forge-action="strike"]');
     const stageEl = deps.container.querySelector<HTMLElement>('.forge-card-stage');
+    const realCardEl = deps.container.querySelector<HTMLElement>('#forgeRealCard');
     btn?.classList.add('is-charging');
     stageEl?.classList.add('is-charging');
+    realCardEl?.classList.add('foil');
 
     const tick = (now: number) => {
       if (!isHolding) return;
@@ -750,22 +781,14 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
         </div>
 
         <div class="forge-card-stage">
-          <div class="forge-tcg-card rarity-${rarity.key}${protectOn ? ' has-protect' : ''}${steadyOn ? ' has-steady' : ''}${lv >= 10 ? ' has-stars' : ''}">
-            <div class="forge-tcg-foil"></div>
+          <div class="forge-tcg-card forge-real-card-shell rarity-${rarity.key}${protectOn ? ' has-protect' : ''}${steadyOn ? ' has-steady' : ''}${lv >= 10 ? ' has-stars' : ''}">
+            <article class="card" id="forgeRealCard"></article>
             ${protectOn ? `<span class="forge-attach-protect${attachProtectAnim ? ' anim-in' : ''}" title="防碎符护膜已贴合">🛡</span>` : ''}
-            <div class="forge-tcg-art">
-              <canvas id="forgeCardCanvas" width="336" height="176" aria-hidden="true"></canvas>
-            </div>
-            <div class="forge-tcg-info">
-              <span class="forge-rarity badge-${rarity.key}">${rarity.label}</span>
-              <strong class="forge-tcg-name">${esc(deps.nameOf(person))}</strong>
-            </div>
             ${steadyOn ? `<span class="forge-attach-pin${attachPinAnim ? ' anim-in' : ''}" title="稳固钉已铆入">📌</span>` : ''}
+            <div class="forge-seal ${sealTierClass(lv)}" title="当前强化等级 +${lv}">
+              <span class="forge-seal-inner">+${lv}</span>
+            </div>
             <div class="forge-crack-overlay" aria-hidden="true"></div>
-          </div>
-
-          <div class="forge-seal ${sealTierClass(lv)}" title="当前强化等级 +${lv}">
-            <span class="forge-seal-inner">+${lv}</span>
           </div>
         </div>
 
@@ -1068,9 +1091,9 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
       </div>
     `;
 
-    const canvas = deps.container.querySelector<HTMLCanvasElement>('#forgeCardCanvas');
-    if (canvas && selectedKey) {
-      portrait(canvas, loadCollectedPerson(selectedKey));
+    const realCardEl = deps.container.querySelector<HTMLElement>('#forgeRealCard');
+    if (realCardEl && selectedKey) {
+      deps.renderCard(realCardEl, loadCollectedPerson(selectedKey));
     }
 
     luckyFlipAnim = false;

@@ -2936,28 +2936,22 @@ body.batch-mode #frame>main::-webkit-scrollbar-thumb{background:rgba(34,27,37,.2
 
 .forge-tcg-card {
   position: relative;
-  width: 176px;
-  padding: 8px;
-  border-radius: 14px;
-  background: linear-gradient(160deg, #fffdf9, #f0e6d2);
-  border: 2px solid #d5c5a5;
-  box-shadow: 0 12px 22px -12px rgba(40, 28, 16, 0.45);
+  width: 232px;
+  border-radius: 16px;
   transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
   transform-style: preserve-3d;
   transition: transform 0.14s ease-out, box-shadow 0.25s ease, filter 0.3s ease;
   user-select: none;
 }
 
-.forge-tcg-card.rarity-R { border-color: #6ea8ff; }
-.forge-tcg-card.rarity-SR { border-color: #a96cff; }
-.forge-tcg-card.rarity-SSR { border-color: #e6b23c; }
-.forge-tcg-card.rarity-UR {
-  border-color: #e295c8;
-  box-shadow: 0 12px 24px -10px rgba(180, 92, 168, 0.45);
+.forge-real-card-shell .card {
+  width: 100%;
+  pointer-events: none;
 }
 
-.forge-tcg-card.has-protect {
-  box-shadow: 0 0 0 3px rgba(132, 210, 255, 0.55), 0 14px 24px -10px rgba(72, 165, 224, 0.45);
+.forge-real-card-shell.has-protect {
+  border-radius: 18px;
+  box-shadow: 0 0 0 3px rgba(132, 210, 255, 0.7), 0 14px 26px -10px rgba(72, 165, 224, 0.55);
 }
 
 .forge-tcg-card.has-stars::after {
@@ -3091,21 +3085,23 @@ body.batch-mode #frame>main::-webkit-scrollbar-thumb{background:rgba(34,27,37,.2
   z-index: 5;
 }
 
-/* 3D Wax Seal Level Badge */
+/* 3D Wax Seal Level Badge (embedded on card corner) */
 .forge-seal {
-  position: relative;
-  width: 62px;
-  height: 62px;
+  position: absolute;
+  bottom: -10px;
+  right: -10px;
+  width: 52px;
+  height: 52px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  flex: none;
-  box-shadow: 0 8px 16px -8px rgba(34, 24, 14, 0.55), inset 0 2px 3px rgba(255, 255, 255, 0.6);
+  z-index: 6;
+  box-shadow: 0 8px 16px -8px rgba(34, 24, 14, 0.6), inset 0 2px 3px rgba(255, 255, 255, 0.6);
   transition: transform 0.2s ease, box-shadow 0.25s ease;
 }
 
 .forge-seal-inner {
-  font-size: 19px;
+  font-size: 16px;
   font-weight: 900;
   letter-spacing: -0.02em;
 }
@@ -3383,10 +3379,35 @@ body.batch-mode #frame>main::-webkit-scrollbar-thumb{background:rgba(34,27,37,.2
 
 /* Juice VFX Animations */
 .forge-tcg-card.vfx-great {
-  animation: forgeGreatSpin 0.55s cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: forgeGreatSpin 0.62s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .forge-tcg-card.vfx-success {
-  animation: forgeSuccessPop 0.36s ease;
+  animation: forgeSuccessPop 0.48s ease;
+}
+
+.forge-card-stage.vfx-halo-great::before,
+.forge-card-stage.vfx-halo-success::before {
+  content: '';
+  position: absolute;
+  width: 280px;
+  height: 280px;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 0;
+  animation: forgeHaloBurst 0.65s ease-out forwards;
+}
+
+.forge-card-stage.vfx-halo-great::before {
+  background: radial-gradient(circle, rgba(255, 224, 120, 0.72) 0%, rgba(255, 168, 52, 0.35) 45%, transparent 72%);
+}
+
+.forge-card-stage.vfx-halo-success::before {
+  background: radial-gradient(circle, rgba(130, 245, 180, 0.65) 0%, rgba(65, 200, 130, 0.3) 45%, transparent 72%);
+}
+
+@keyframes forgeHaloBurst {
+  0% { transform: scale(0.45); opacity: 0.95; }
+  100% { transform: scale(1.45); opacity: 0; }
 }
 .forge-tcg-card.vfx-hold {
   animation: forgeHoldWobble 0.3s ease;
