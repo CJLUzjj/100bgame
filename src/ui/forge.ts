@@ -113,6 +113,7 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
 
   let statusText = '';
   let statusKind: 'ok' | 'warn' | 'err' | '' = '';
+  let statusTimer: number | null = null;
   let luckyFlipAnim = false;
   let attachPinAnim = false;
   let attachProtectAnim = false;
@@ -128,8 +129,25 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
   }
 
   function setStatus(text: string, kind: 'ok' | 'warn' | 'err' | '' = ''): void {
+    if (statusTimer !== null) {
+      window.clearTimeout(statusTimer);
+      statusTimer = null;
+    }
     statusText = text;
     statusKind = kind;
+    if (text) {
+      statusTimer = window.setTimeout(() => {
+        statusTimer = null;
+        statusText = '';
+        const el = deps.container.querySelector<HTMLElement>('.forge-status');
+        if (el) {
+          el.classList.add('is-hiding');
+          window.setTimeout(() => {
+            if (!statusText) el.remove();
+          }, 260);
+        }
+      }, 2200);
+    }
   }
 
   function sortedOwnedKeys(): string[] {
@@ -941,7 +959,7 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
         .join('');
       return `
         <div class="forge-drawer-backdrop" data-forge-action="close-drawers">
-          <div class="forge-drawer" onclick="event.stopPropagation()">
+          <div class="forge-drawer">
             <div class="forge-drawer-head">
               <h3>选择强化卡片</h3>
               <button type="button" class="forge-sub-btn" data-forge-action="close-drawers">关闭</button>
@@ -971,7 +989,7 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
 
       return `
         <div class="forge-drawer-backdrop" data-forge-action="close-drawers">
-          <div class="forge-drawer" onclick="event.stopPropagation()">
+          <div class="forge-drawer">
             <div class="forge-drawer-head">
               <h3>⇄ 等级传承（消耗 1 枚传承铭石 · 余 ${forge.items.inherit}）</h3>
               <button type="button" class="forge-sub-btn" data-forge-action="close-drawers">关闭</button>
@@ -1220,6 +1238,9 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
       deps.sfx('tick');
       render();
     } else if (action === 'close-drawers') {
+      if (actionBtn.classList.contains('forge-drawer-backdrop') && event.target !== actionBtn) {
+        return;
+      }
       pickerOpen = false;
       inheritDrawerOpen = false;
       render();
