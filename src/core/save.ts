@@ -1,6 +1,7 @@
 import type { IncrementalMutation } from '../../shared/protocol/index.js';
 import { loadPerson } from '../../shared/gen/generator.js';
 import { BASE_CARD_WEIGHTS, levelWeights } from '../../shared/gen/packs.js';
+import { applyForgeBonus, getForgeLevel } from '../../shared/rules/forge.js';
 import { applyWish } from '../../shared/gen/wishes.js';
 import { freshPvpState, freshSave, normalizeSave, readGoldClaimLevel } from '../../shared/model/index.js';
 import {
@@ -100,7 +101,8 @@ export const isNamesakeCard = (key: string): boolean => Object.hasOwn(save.nameO
 
 export const loadCollectedPerson = (key: string): PersonSnapshot => {
   const person = applyWish(loadPerson(key), save.cardWishes[key]);
-  return isNamesakeCard(key) ? { ...person, name: save.nameOverrides[key]! } : person;
+  const named = isNamesakeCard(key) ? { ...person, name: save.nameOverrides[key]! } : person;
+  return applyForgeBonus(named, getForgeLevel(save, key));
 };
 
 export function isGifted(key: string): boolean {

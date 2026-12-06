@@ -1,10 +1,11 @@
 import { freshForgeState } from '../model/fresh.js';
-import type { ForgeItemId, ForgeSaveState, SaveData } from '../types.js';
+import type { ForgeItemId, ForgeSaveState, PersonSnapshot, SaveData } from '../types.js';
 
 export const FORGE_POOL_TOTAL = 1000;
 export const FORGE_FRENZY_TARGET = 10;
 export const FORGE_FRENZY_CHARGES = 5;
 export const FORGE_SPARK_AMOUNT = 4;
+export const FORGE_ATTR_BONUS_PER_LEVEL = 0.02;
 
 /** 卡片分解为「淬火石」的稀有度产出表（N/R/SR/SSR/UR -> tier 0..4） */
 export const FORGE_CONVERT_YIELD: readonly number[] = [10, 30, 100, 350, 1200];
@@ -85,6 +86,17 @@ export function ensureForgeState(save: SaveData): ForgeSaveState {
 export function getForgeLevel(save: SaveData, cardKey: string): number {
   const lv = save.forge?.levels?.[cardKey];
   return typeof lv === 'number' && lv > 0 ? lv : 0;
+}
+
+/** 按强化等级实时计算六维属性增幅（不写入存档，仅派生显示）：属性 = 基础属性 * (1 + 2% * 等级) */
+export function applyForgeBonus(person: PersonSnapshot, forgeLevel: number): PersonSnapshot {
+  if (!forgeLevel || forgeLevel <= 0) return person;
+  const mul = 1 + FORGE_ATTR_BONUS_PER_LEVEL * forgeLevel;
+  const attributes = person.attributes.map((attr) => ({
+    ...attr,
+    score: Math.round(attr.score * mul),
+  })) as PersonSnapshot['attributes'];
+  return { ...person, attributes };
 }
 
 export function forgeStrikeCost(level: number): number {

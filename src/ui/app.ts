@@ -19,6 +19,7 @@ import {
   warmHistoricalTiers,
 } from '../../shared/gen/generator.js';
 import { createBinderController } from '../features/binder/binderController';
+import { getForgeLevel } from '../core/forge';
 import { createChestController } from '../features/chest/chestController';
 import { createGiftController } from '../features/gift/giftController';
 import { createMailController } from '../features/mail/mailController';
@@ -590,9 +591,11 @@ export async function bootApp(
     const origin = safe(p.nation || p.place) + (p.era ? ' · ' + p.era : '');
     const role = p.role ? ' · ' + safe(p.role) : '';
     const grade = RARITIES[p.tier]!.key;
+    const forgeLv = getForgeLevel(save, personKey(p));
+    const forgeTag = forgeLv > 0 ? `<span class="forge-card-lv" title="六维属性 +${forgeLv * 2}%">+${forgeLv}</span>` : '';
     targetEl.className = `card rarity-frame ${grade}`;
     targetEl.innerHTML = `<div class="card-body">${[1, 2, 3].map((z) => `<i class="edge" style="--z:-${z}px"></i>`).join('')}<div class="card-inner"><div class="foil-skin" aria-hidden="true"><i></i></div>${p.tier === 3 ? `<div class="twinkles" aria-hidden="true">${'<i></i>'.repeat(11)}</div>` : ''}${p.tier === 4 ? `<div class="ur-motes" aria-hidden="true">${UR_MOTES}</div>` : ''}<div class="portrait"><canvas width="672" height="352" aria-hidden="true"></canvas><div class="portrait-meta">${serial(p)}</div></div>
-    <div class="record"><div class="record-content"><div class="name-row"><span class="rarity name-grade ${grade}">${grade}</span><h2>${safe(nameOf(p))}</h2><span class="card-score" aria-label="${p.score} 分">${p.score}</span></div><p class="origin">${birthLabel(p)}出生 · ${origin}<br>${calendar(p.year)} · ${p.female ? '女' : '男'}${role}</p>
+    <div class="record"><div class="record-content"><div class="name-row"><span class="rarity name-grade ${grade}">${grade}</span><h2>${safe(nameOf(p))}${forgeTag}</h2><span class="card-score" aria-label="${p.score} 分">${p.score}</span></div><p class="origin">${birthLabel(p)}出生 · ${origin}<br>${calendar(p.year)} · ${p.female ? '女' : '男'}${role}</p>
     <dl class="life"><div><dt>抽到时</dt><dd>${formatAge(p.age)}</dd></div><div><dt>还能活</dt><dd>${lifeKnown ? formatRemaining(p.remaining!) : '—'}</dd></div><div class="life-span ${lifeTier ? 'rare-life ' + lifeRarity : ''}"><dt><button type="button" class="life-rank-trigger" data-life-rank aria-label="一生寿命，查看寿命排名">一生寿命${badge(lifeTier)}</button></dt><dd>${lifeKnown ? formatAge(p.life!) : '未详'}</dd></div></dl>
     ${lifeKnown ? `<div class="life-line ${lifeTier ? lifeRarity : ''}" role="progressbar" aria-label="已度过的寿命" aria-valuenow="${Math.round((100 * p.age) / p.life!)}"><i style="width:${((100 * p.age) / p.life!).toFixed(2)}%"></i></div>` : ''}
     ${p.wish ? `<p class="wish"><b>此时的愿望</b>「${safe(p.wish)}」</p>` : ''}
@@ -631,11 +634,13 @@ export async function bootApp(
     const origin = safe(p.nation || p.place) + (p.era ? ' · ' + p.era : '');
     const role = p.role ? ' · ' + safe(p.role) : '';
     const grade = RARITIES[p.tier]!.key;
+    const forgeLv = source === 'bag' ? getForgeLevel(save, personKey(p)) : 0;
+    const forgeTag = forgeLv > 0 ? `<span class="forge-card-lv" title="六维属性 +${forgeLv * 2}%">+${forgeLv}</span>` : '';
     cardStage.className = 'card-stage ' + grade + (reveal ? '' : ' lit');
     card.className = `card rarity-frame ${grade}${reveal ? ' hold' : ''}`;
     renderCardStack(source === 'home' && revealTotal > 1 ? revealTotal : 0, reveal);
     card.innerHTML = `<div class="card-body">${[1, 2, 3].map((z) => `<i class="edge" style="--z:-${z}px"></i>`).join('')}${reveal && p.tier ? '<div class="card-back" aria-hidden="true"></div>' : ''}<div class="card-inner">${reveal && p.tier === 4 ? '<div class="foil-skin" aria-hidden="true"><i></i></div>' : ''}${p.tier === 3 ? `<div class="twinkles" aria-hidden="true">${'<i></i>'.repeat(11)}</div>` : ''}${p.tier === 4 ? `<div class="ur-motes" aria-hidden="true">${UR_MOTES}</div>` : ''}<div class="portrait"><canvas width="672" height="352" aria-hidden="true"></canvas><div class="portrait-meta">${serial(p)}</div></div>
-    <div class="record"><div class="record-content"><div class="name-row"><span class="rarity name-grade ${grade}">${grade}</span><h2 id="personName" tabindex="-1">${safe(nameOf(p))}</h2><span class="card-score" aria-label="${p.score} 分">${p.score}</span></div><p class="origin">${birthLabel(p)}出生 · ${origin}<br>${calendar(p.year)} · ${p.female ? '女' : '男'}${role}</p>
+    <div class="record"><div class="record-content"><div class="name-row"><span class="rarity name-grade ${grade}">${grade}</span><h2 id="personName" tabindex="-1">${safe(nameOf(p))}${forgeTag}</h2><span class="card-score" aria-label="${p.score} 分">${p.score}</span></div><p class="origin">${birthLabel(p)}出生 · ${origin}<br>${calendar(p.year)} · ${p.female ? '女' : '男'}${role}</p>
     <dl class="life"><div><dt>抽到时</dt><dd>${formatAge(p.age)}</dd></div><div><dt>还能活</dt><dd>${lifeKnown ? formatRemaining(p.remaining!) : '—'}</dd></div><div class="life-span ${lifeTier ? 'rare-life ' + lifeRarity : ''}"><dt><button type="button" class="life-rank-trigger" data-life-rank aria-label="一生寿命，查看寿命排名">一生寿命${badge(lifeTier)}</button></dt><dd>${lifeKnown ? formatAge(p.life!) : '未详'}</dd></div></dl>
     ${lifeKnown ? `<div class="life-line ${lifeTier ? lifeRarity : ''}" role="progressbar" aria-label="已度过的寿命" aria-valuenow="${Math.round((100 * p.age) / p.life!)}"><i style="width:${((100 * p.age) / p.life!).toFixed(2)}%"></i></div>` : ''}
     ${p.wish ? `<p class="wish"><b>此时的愿望</b>「${safe(p.wish)}」</p>` : ''}

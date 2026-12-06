@@ -95,8 +95,6 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
   let useLucky = false;
   let useSteady = false;
   let useProtect = false;
-  let autoRearm = true;
-  let speedMode = false;
   let resExpanded = false;
 
   let pickerOpen = false;
@@ -245,7 +243,7 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
     isSafeZone: boolean,
   ): Promise<void> {
     const cursorEl = deps.container.querySelector<HTMLElement>('.forge-cursor');
-    if (!cursorEl || speedMode) return;
+    if (!cursorEl) return;
 
     const [segStart, segEnd] = segmentBounds(pool, outcome);
     const segSpan = Math.max(0.8, segEnd - segStart);
@@ -317,7 +315,7 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
     const frenzyBarEl = deps.container.querySelector<HTMLElement>('.forge-frenzy-conduit');
 
     if (resData.protectedBreak) {
-      if (!speedMode) await waitMs(400);
+      await waitMs(400);
       stageEl?.classList.add('vfx-protect-block');
       realCardEl?.classList.add('foil');
       triggerGachaFlash('#7ac8ff', '#eef8ff');
@@ -331,7 +329,7 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
     }
 
     if (resData.steadiedDamage) {
-      if (!speedMode) await waitMs(350);
+      await waitMs(350);
       stageEl?.classList.add('vfx-steady-block');
       realCardEl?.classList.add('foil');
       triggerGachaFlash('#f2c56a', '#fff6d6');
@@ -346,7 +344,7 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
 
     if (resData.outcome === 'great') {
       winCombo += 1;
-      if (!speedMode) await waitMs(120);
+      await waitMs(120);
       stageEl?.classList.add('vfx-halo-great');
       cardEl?.classList.add('vfx-great');
       realCardEl?.classList.add('foil');
@@ -456,9 +454,9 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
       await playOutcomeJuice(resData);
 
       const latestForge = ensureForgeState(save);
-      if (!autoRearm || (latestForge.items.lucky ?? 0) <= 0) useLucky = false;
-      if (!autoRearm || (latestForge.items.steady ?? 0) <= 0) useSteady = false;
-      if (!autoRearm || (latestForge.items.protect ?? 0) <= 0) useProtect = false;
+      if ((latestForge.items.lucky ?? 0) <= 0) useLucky = false;
+      if ((latestForge.items.steady ?? 0) <= 0) useSteady = false;
+      if ((latestForge.items.protect ?? 0) <= 0) useProtect = false;
 
       const tag = `[${OUTCOME_LABEL[resData.outcome]}]`;
       let msg = '';
@@ -694,7 +692,7 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
     });
     const isSafeZone = effPool.damage === 0 && effPool.break === 0;
 
-    if (isSafeZone || speedMode) {
+    if (isSafeZone) {
       void doStrike();
       return;
     }
@@ -836,15 +834,6 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
             </div>
             <div class="conduit-track">${segments}</div>
           </div>
-
-          <div class="forge-util-row">
-            <button type="button" class="forge-mode-btn${speedMode ? ' is-on' : ''}" data-forge-action="toggle-speed" title="极速模式：跳过游标动画">
-              ⚡ 极速
-            </button>
-            <button type="button" class="forge-mode-btn${autoRearm ? ' is-on' : ''}" data-forge-action="toggle-rearm" title="自动续装已选道具">
-              ↻ 续装
-            </button>
-          </div>
         </div>
       </div>
 
@@ -897,7 +886,7 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
 
     const filterBtns = [
       { label: '全部', tier: null },
-      ...RARITIES.map((r, idx) => ({ label: r.label, tier: idx })),
+      ...RARITIES.map((r, idx) => ({ label: r.key, tier: idx })),
     ]
       .map(
         (b) =>
@@ -917,7 +906,7 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
             const yieldVal = FORGE_CONVERT_YIELD[p.tier] ?? 10;
             return `
               <button type="button" class="forge-convert-item${checked ? ' is-selected' : ''}${lock ? ' is-locked' : ''}" data-convert-pick="${esc(k)}" ${lock ? 'disabled' : ''}>
-                <span class="forge-rarity badge-${r.key}">${r.label}</span>
+                <span class="forge-rarity badge-${r.key}">${r.key}</span>
                 <span class="forge-convert-name">${esc(deps.nameOf(p))}${kLv > 0 ? ` <em>+${kLv}</em>` : ''}</span>
                 <span class="forge-convert-right">${lock ? lockLabel(lock) : `+${yieldVal} 淬火石`}</span>
               </button>
@@ -986,7 +975,7 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
           const kLv = getForgeLevel(save, k);
           return `
             <button type="button" class="forge-picker-item${k === selectedKey ? ' is-active' : ''}" data-pick-card="${esc(k)}">
-              <span class="forge-rarity badge-${r.key}">${r.label}</span>
+              <span class="forge-rarity badge-${r.key}">${r.key}</span>
               <span class="forge-convert-name">${esc(deps.nameOf(p))}</span>
               <span class="forge-seal-mini ${sealTierClass(kLv)}">+${kLv}</span>
             </button>
@@ -1013,13 +1002,20 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
       const sourceLv = getForgeLevel(save, selectedKey);
       const targetPerson = inheritTargetKey ? loadCollectedPerson(inheritTargetKey) : null;
       const targetR = targetPerson ? (RARITIES[targetPerson.tier] ?? RARITIES[0]!) : null;
-      const targetOptions = keys
+      const targetListHtml = keys
         .filter((k) => k !== selectedKey)
+        .slice(0, 120)
         .map((k) => {
           const p = loadCollectedPerson(k);
           const r = RARITIES[p.tier] ?? RARITIES[0]!;
           const kLv = getForgeLevel(save, k);
-          return `<option value="${esc(k)}"${k === inheritTargetKey ? ' selected' : ''}>[${r.label}] ${esc(deps.nameOf(p))} (+${kLv})</option>`;
+          return `
+            <button type="button" class="forge-picker-item${k === inheritTargetKey ? ' is-active' : ''}" data-pick-inherit="${esc(k)}">
+              <span class="forge-rarity badge-${r.key}">${r.key}</span>
+              <span class="forge-convert-name">${esc(deps.nameOf(p))}</span>
+              <span class="forge-seal-mini ${sealTierClass(kLv)}">+${kLv}</span>
+            </button>
+          `;
         })
         .join('');
 
@@ -1032,7 +1028,7 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
             </div>
             <div class="forge-inherit-stage">
               <div class="forge-mini-card">
-                <span class="forge-rarity badge-${sourceR.key}">${sourceR.label}</span>
+                <span class="forge-rarity badge-${sourceR.key}">${sourceR.key}</span>
                 <strong>${esc(deps.nameOf(sourcePerson))}</strong>
                 <span class="forge-seal-mini ${sealTierClass(sourceLv)}">+${sourceLv} → +0</span>
               </div>
@@ -1040,19 +1036,16 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
               <div class="forge-mini-card${targetPerson ? '' : ' is-empty'}">
                 ${
                   targetPerson && targetR
-                    ? `<span class="forge-rarity badge-${targetR.key}">${targetR.label}</span>
+                    ? `<span class="forge-rarity badge-${targetR.key}">${targetR.key}</span>
                        <strong>${esc(deps.nameOf(targetPerson))}</strong>
                        <span class="forge-seal-mini ${sealTierClass(sourceLv)}">继承 +${sourceLv}</span>`
-                    : '<span>请选择目标卡</span>'
+                    : '<span>从下方点选目标卡</span>'
                 }
               </div>
             </div>
-            <select id="forgeInheritTarget" class="forge-select">
-              <option value="">选择接收 +${sourceLv} 等级的目标卡...</option>
-              ${targetOptions}
-            </select>
+            <div class="forge-picker-list forge-inherit-list">${targetListHtml}</div>
             <button type="button" class="forge-primary-btn" data-forge-action="confirm-inherit" ${busy || forge.items.inherit <= 0 || !inheritTargetKey ? 'disabled' : ''}>
-              ${forge.items.inherit <= 0 ? '传承铭石不足（需在转化台兑换）' : `确认无损传承 (+${sourceLv})`}
+              ${forge.items.inherit <= 0 ? '传承铭石不足（需在转化台兑换）' : inheritTargetKey ? `确认无损传承 (+${sourceLv})` : '请先在上方列表点选目标卡'}
             </button>
           </div>
         </div>
@@ -1230,6 +1223,14 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
       return;
     }
 
+    const pickInheritBtn = target.closest<HTMLButtonElement>('[data-pick-inherit]');
+    if (pickInheritBtn) {
+      inheritTargetKey = pickInheritBtn.dataset.pickInherit!;
+      deps.sfx('tick');
+      render();
+      return;
+    }
+
     const tierBtn = target.closest<HTMLButtonElement>('[data-convert-tier]');
     if (tierBtn) {
       const val = tierBtn.dataset.convertTier;
@@ -1290,14 +1291,6 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
       pickerOpen = false;
       inheritDrawerOpen = false;
       zoomOpen = false;
-      render();
-    } else if (action === 'toggle-speed') {
-      speedMode = !speedMode;
-      deps.sfx('tick');
-      render();
-    } else if (action === 'toggle-rearm') {
-      autoRearm = !autoRearm;
-      deps.sfx('tick');
       render();
     } else if (action === 'spark') {
       void doSpark();
