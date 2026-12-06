@@ -1193,12 +1193,14 @@ html.tab-layout #frame>main>section:not(#homeView){flex-shrink:0;padding-top:12p
 .shared-dock .home-foot .counter{justify-self:center;text-align:center;min-width:0;white-space:normal;line-height:1.25;font-size:11px;letter-spacing:.04em;overflow-wrap:anywhere}
 .shared-dock .home-foot .foot-left{gap:6px}
 .shared-dock .lang-button,.shared-dock .about-button{display:inline-flex;visibility:visible;touch-action:manipulation}
-.shared-dock .gift-button{grid-column:3;grid-row:1;justify-self:end;max-width:none;gap:4px;padding:0 8px 0 6px;color:var(--muted,#7a7066)}
+.shared-dock .foot-right{grid-column:3;grid-row:1;justify-self:end;display:inline-flex;align-items:center;gap:6px}
+.shared-dock .mail-button{position:relative;overflow:visible;gap:4px;padding:0 8px 0 6px;color:var(--muted,#7a7066)}
+.shared-dock .gift-button{max-width:none;gap:4px;padding:0 8px 0 6px;color:var(--muted,#7a7066)}
 .shared-dock .gift-button .gift-color-icon{display:flex;flex:none;align-items:center}
 .shared-dock .gift-button svg{width:18px;height:18px}
 .shared-dock .gift-button>*{pointer-events:none}
 .shared-dock .gift-button[hidden]{display:none!important}
-@media(max-width:360px){.shared-dock .home-foot{gap:3px}.shared-dock .home-foot .foot-left{gap:4px}.shared-dock .lang-button:not(.gift-button){max-width:84px}.shared-dock .gift-button{padding:0 6px 0 4px;font-size:11px}.shared-dock .entry{gap:3px;padding:0 3px}.shared-dock .entry-icon,.shared-dock .entry-icon svg{width:18px;height:18px}}
+@media(max-width:360px){.shared-dock .home-foot{gap:3px}.shared-dock .home-foot .foot-left,.shared-dock .foot-right{gap:4px}.shared-dock .lang-button:not(.gift-button):not(.mail-button){max-width:84px}.shared-dock .gift-button,.shared-dock .mail-button{padding:0 6px 0 4px;font-size:11px}.shared-dock .entry{gap:3px;padding:0 3px}.shared-dock .entry-icon,.shared-dock .entry-icon svg{width:18px;height:18px}}
 
 /* ===== collapsible dock drawer ===== */
 .shared-dock .entry{position:relative}
