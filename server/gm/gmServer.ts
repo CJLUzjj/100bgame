@@ -8,7 +8,7 @@ import type { GmStore, LeaderboardScope } from './gmStore.js';
 
 const log = createLogger('gm-http');
 
-export const GM_PORT = 8864;
+export const GM_PORT = Number(process.env.GM_PORT) || 8864;
 const GM_PASSWORD = process.env.GM_PASSWORD || 'zjjammjjp';
 const SESSION_COOKIE = 'gm_sid';
 const SESSION_TTL_MS = 24 * 3600 * 1000;
