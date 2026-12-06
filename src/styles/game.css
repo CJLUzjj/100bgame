@@ -1023,7 +1023,26 @@ body:not(.kbd) .pouch:focus-visible{outline:none}
 /* Chest collection lock: invisible, no changes to the artwork. */
 body.chest-collecting::after{content:"";position:fixed;inset:0;z-index:2147483646;pointer-events:auto;touch-action:none;cursor:wait}
 /* Home taps must target the stable button, not the moving artwork inside it. */
-.home-entries .entry>*,#levelChest>*,#levelInfo>*,#soundButton>*,.foot-left button>*{pointer-events:none}
+.home-entries .entry>*,#levelChest>*,#levelInfo>*,#soundButton>*,#mailButton>*,.foot-left button>*{pointer-events:none}
+.mail-button{position:relative;overflow:visible}
+.mail-button>.entry-badge{top:-5px;right:-6px}
+.mail-toolbar{display:flex;gap:8px;margin-bottom:12px}
+.mail-list{display:flex;flex-direction:column;gap:10px;max-height:56vh;overflow-y:auto;padding-right:2px}
+.mail-empty{padding:24px 12px;text-align:center;color:var(--muted);font-size:13px}
+.mail-item{padding:12px;border-radius:12px;background:#ffffff0a;border:1px solid var(--faint);display:flex;flex-direction:column;gap:8px}
+.mail-item.unread{border-color:#d4af3766;background:#d4af370d}
+.mail-title-row{display:flex;align-items:center;gap:6px;font-size:14px}
+.mail-tag{font-size:10px;font-weight:750;padding:2px 6px;border-radius:6px;background:#ffffff18;color:#d9d2e2}
+.mail-tag-global{background:#d4af3726;color:#f6d57f}
+.mail-dot{width:7px;height:7px;border-radius:50%;background:#ff4f5e;display:inline-block}
+.mail-meta{font-size:11px;color:var(--muted);margin-top:2px}
+.mail-body{font-size:13px;line-height:1.5;color:#e7e1f0;word-break:break-word}
+.mail-atts{display:flex;flex-wrap:wrap;gap:6px}
+.mail-att{font-size:12px;padding:4px 8px;border-radius:8px;background:#38c1721f;border:1px solid #38c17255;color:#8ee8b3}
+.mail-att.claimed{background:#ffffff08;border-color:var(--faint);color:var(--muted);text-decoration:line-through}
+.mail-actions{display:flex;align-items:center;gap:8px;justify-content:flex-end}
+.mail-claimed-tag{font-size:12px;color:var(--muted);margin-right:auto}
+.mail-btn{padding:6px 12px;font-size:12px;border-radius:8px}
 /* language */
 .topbar{position:relative}
 

@@ -7,6 +7,10 @@ export interface Notifier {
     type: K,
     payload: ServerPayloadMap[K],
   ) => boolean;
+  broadcastAuthenticated: <K extends ServerMessageType>(
+    type: K,
+    payload: ServerPayloadMap[K],
+  ) => void;
 }
 
 export function createSessionNotifier(sessions: SessionManager): Notifier {
@@ -16,6 +20,9 @@ export function createSessionNotifier(sessions: SessionManager): Notifier {
       if (!s) return false;
       s.send(type, payload);
       return true;
+    },
+    broadcastAuthenticated(type, payload) {
+      sessions.broadcastAuthenticated(type, payload);
     },
   };
 }

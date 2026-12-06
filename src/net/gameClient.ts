@@ -463,6 +463,51 @@ export class GameClient {
     return res.payload;
   }
 
+  /** 拉取系统邮件列表与未读数 */
+  async listMails(): Promise<ServerPayloadMap['mail.list.ok']> {
+    const res = await this.request('mail.list', {});
+    if (res.type !== 'mail.list.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 标记单封邮件已读 */
+  async readMail(mailId: string): Promise<ServerPayloadMap['mail.read.ok']> {
+    const res = await this.request('mail.read', { mailId });
+    if (res.type !== 'mail.read.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 领取单封邮件附件 */
+  async claimMail(mailId: string): Promise<ServerPayloadMap['mail.claim.ok']> {
+    const res = await this.request('mail.claim', { mailId });
+    if (res.type !== 'mail.claim.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 一键领取所有未领附件邮件 */
+  async claimAllMails(): Promise<ServerPayloadMap['mail.claimAll.ok']> {
+    const res = await this.request('mail.claimAll', {});
+    if (res.type !== 'mail.claimAll.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
+  /** 删除单封已领（或无附件）邮件 */
+  async deleteMail(mailId: string): Promise<ServerPayloadMap['mail.delete.ok']> {
+    const res = await this.request('mail.delete', { mailId });
+    if (res.type !== 'mail.delete.ok') {
+      throw new GameClientError('INTERNAL_ERROR', `unexpected response ${res.type}`);
+    }
+    return res.payload;
+  }
+
   /** 发送请求并等待带相同 reqId 的响应；收到 `error` 时以 GameClientError reject */
   request<K extends ClientMessageType>(
     type: K,

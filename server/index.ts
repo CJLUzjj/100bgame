@@ -170,6 +170,7 @@ async function main(): Promise<void> {
     social: hot.social,
     pvp: hot.pvp,
     gifts: hot.gifts,
+    mails: hot.mails,
   };
 
   const router = new Router(ctx, hot.routes);
@@ -237,6 +238,7 @@ async function main(): Promise<void> {
       ctx.social = nextHot.social;
       ctx.pvp = nextHot.pvp;
       ctx.gifts = nextHot.gifts;
+      ctx.mails = nextHot.mails;
       router.replaceRoutes(nextHot.routes);
 
       hotVersion = targetVersion || `hot-${Date.now()}`;

@@ -18,6 +18,8 @@ export type ErrorCode =
   | 'GIFT_EXPIRED'
   | 'GIFT_SELF'
   | 'ALREADY_OWNED'
+  | 'MAIL_CLAIMED'
+  | 'MAIL_EXPIRED'
   | 'VERSION_CONFLICT'
   | 'INTERNAL_ERROR';
 

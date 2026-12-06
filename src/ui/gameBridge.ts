@@ -85,6 +85,17 @@ export interface GiftTransport {
   onGiftEvent: (fn: (payload: GiftEventPayload) => void) => () => void;
 }
 
+export interface MailTransport {
+  isOnline: () => boolean;
+  openLoginGate: () => void;
+  listMails: () => Promise<ServerPayloadMap['mail.list.ok']>;
+  readMail: (mailId: string) => Promise<ServerPayloadMap['mail.read.ok']>;
+  claimMail: (mailId: string) => Promise<ServerPayloadMap['mail.claim.ok']>;
+  claimAllMails: () => Promise<ServerPayloadMap['mail.claimAll.ok']>;
+  deleteMail: (mailId: string) => Promise<ServerPayloadMap['mail.delete.ok']>;
+  onMailNew: (fn: (payload: ServerPayloadMap['mail.new']) => void) => () => void;
+}
+
 export interface GameRuntimeBridge {
   serializeSave: () => Record<string, unknown>;
   setOnlineSyncHandler: (handler: ((snapshot: Record<string, unknown>) => void) | null) => void;
@@ -93,6 +104,7 @@ export interface GameRuntimeBridge {
   attachSocialTransport: (transport: SocialTransport) => void;
   attachPvpTransport: (transport: PvpTransport) => void;
   attachGiftTransport: (transport: GiftTransport) => void;
+  attachMailTransport: (transport: MailTransport) => void;
   onAuthStateChanged: () => void;
   showAnnouncement?: (announcement: AnnouncementDTO) => void;
   switchToOnlineSave: (remoteSave: Record<string, unknown> | null | undefined) => boolean;

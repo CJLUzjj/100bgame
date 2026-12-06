@@ -28,7 +28,12 @@ export interface FriendshipDoc {
   createdAt: number;
 }
 
-import type { PvpBattleLogDTO, PvpProfileDTO } from '../protocol.js';
+import type {
+  MailAttachmentDTO,
+  MailScope,
+  PvpBattleLogDTO,
+  PvpProfileDTO,
+} from '../protocol.js';
 
 export interface ArenaProfileDoc extends PvpProfileDTO {}
 
@@ -52,6 +57,28 @@ export interface GiftTransferDoc {
   claimedByName?: string;
   claimedAt?: number;
   returnedAt?: number;
+}
+
+/** 系统邮件文档（指定玩家或全服邮件） */
+export interface MailDoc {
+  mailId: string;
+  scope: MailScope;
+  targetUid?: number;
+  title: string;
+  content: string;
+  senderName: string;
+  attachments: MailAttachmentDTO[];
+  createdAt: number;
+  expiresAt: number | null;
+}
+
+/** 玩家邮件状态文档（记录已读 / 已领取 / 已删除） */
+export interface MailClaimDoc {
+  mailId: string;
+  uid: number;
+  readAt?: number;
+  claimedAt?: number;
+  deletedAt?: number;
 }
 
 const UID_COUNTER_ID = 'player_uid';
@@ -118,6 +145,14 @@ export class MongoDatabase {
     return this.db.collection<GiftTransferDoc>('gift_transfers');
   }
 
+  get mails(): Collection<MailDoc> {
+    return this.db.collection<MailDoc>('mails');
+  }
+
+  get mailClaims(): Collection<MailClaimDoc> {
+    return this.db.collection<MailClaimDoc>('mail_claims');
+  }
+
   async connect(): Promise<void> {
     await this.client.connect();
     this.database = this.client.db(this.dbName);
@@ -139,6 +174,11 @@ export class MongoDatabase {
       this.giftTransfers.createIndex({ code: 1 }, { unique: true }),
       this.giftTransfers.createIndex({ status: 1, expiresAt: 1 }),
       this.giftTransfers.createIndex({ senderUid: 1, status: 1, createdAt: -1 }),
+      this.mails.createIndex({ mailId: 1 }, { unique: true }),
+      this.mails.createIndex({ scope: 1, createdAt: -1 }),
+      this.mails.createIndex({ targetUid: 1, createdAt: -1 }),
+      this.mailClaims.createIndex({ mailId: 1, uid: 1 }, { unique: true }),
+      this.mailClaims.createIndex({ uid: 1 }),
     ]);
 
     // 初始化自增 UID 计数器（仅首次不存在时写入起始值 uidStart - 1，重启不会重置）

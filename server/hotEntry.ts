@@ -7,6 +7,7 @@ import { ensureGmHttpServer } from './gm/gmServer.js';
 import { GmStore } from './gm/gmStore.js';
 import { notifyFriendsPresence } from './handlers/social.js';
 import { createSessionNotifier } from './infra/notifier.js';
+import { MailStore } from './mail/mailStore.js';
 import type { PlayerStore } from './player/playerStore.js';
 import { parseClientEnvelope, type ClientEnvelope, type WorldBroadcastPayload } from './protocol.js';
 import { PvpStore } from './pvp/pvpStore.js';
@@ -29,6 +30,7 @@ export interface HotModuleInstance {
   social: SocialStore;
   pvp: PvpStore;
   gifts: GiftStore;
+  mails: MailStore;
   gm: GmStore;
   routes: RouteTable;
   parseClientEnvelope: (raw: string) => ClientEnvelope | null;
@@ -47,8 +49,9 @@ export function createHotModule(deps: HotModuleDeps): HotModuleInstance {
   const pvp = new PvpStore(deps.mongo, deps.players);
   const notifier = createSessionNotifier(deps.sessions);
   const gifts = new GiftStore(deps.mongo, deps.players, notifier, deps.config.giftExpireMs);
+  const mails = new MailStore(deps.mongo, deps.players, notifier);
   const gm = new GmStore(deps.mongo, deps.players);
-  ensureGmHttpServer(gm);
+  ensureGmHttpServer(gm, mails);
 
   const routes: RouteTable = createRoutes();
 
@@ -58,6 +61,7 @@ export function createHotModule(deps: HotModuleDeps): HotModuleInstance {
     social,
     pvp,
     gifts,
+    mails,
     gm,
     routes,
     parseClientEnvelope,

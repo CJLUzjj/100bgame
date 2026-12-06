@@ -3,6 +3,7 @@ import type { ServerConfig } from './config.js';
 import type { GiftStore } from './gift/giftStore.js';
 import type { GmStore } from './gm/gmStore.js';
 import { createLogger } from './logger.js';
+import type { MailStore } from './mail/mailStore.js';
 import type { PlayerStore } from './player/playerStore.js';
 import type { ClientEnvelope, ClientMessageType, ClientPayloadMap } from './protocol.js';
 import type { PvpStore } from './pvp/pvpStore.js';
@@ -20,6 +21,7 @@ export interface ServerContext {
   social: SocialStore;
   pvp: PvpStore;
   gifts: GiftStore;
+  mails: MailStore;
   gm?: GmStore;
 }
 

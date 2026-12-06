@@ -2,6 +2,7 @@ import type { GameClient } from '../net/gameClient';
 import type {
   AuthorityTransport,
   GiftTransport,
+  MailTransport,
   PvpTransport,
   SocialTransport,
 } from '../ui/gameBridge';
@@ -19,6 +20,7 @@ export function createBridgeTransports(deps: BridgeTransportDeps): {
   social: SocialTransport;
   pvp: PvpTransport;
   gift: GiftTransport;
+  mail: MailTransport;
 } {
   const { client, revQueue, openLoginGate, onGiftReturned } = deps;
   const isOnline = () => client.state === 'open' && !!client.player;
@@ -98,6 +100,26 @@ export function createBridgeTransports(deps: BridgeTransportDeps): {
             onGiftReturned(ev.rev);
           }
         }),
+    },
+    mail: {
+      isOnline,
+      openLoginGate,
+      listMails: () => client.listMails(),
+      readMail: (mailId) => client.readMail(mailId),
+      claimMail: (mailId) =>
+        revQueue.enqueue(async () => {
+          const res = await client.claimMail(mailId);
+          revQueue.bumpExpectedRev(res.rev);
+          return res;
+        }),
+      claimAllMails: () =>
+        revQueue.enqueue(async () => {
+          const res = await client.claimAllMails();
+          revQueue.bumpExpectedRev(res.rev);
+          return res;
+        }),
+      deleteMail: (mailId) => client.deleteMail(mailId),
+      onMailNew: (fn) => client.on('mail.new', fn),
     },
   };
 }

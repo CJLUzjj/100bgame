@@ -14,6 +14,7 @@ import type {
 } from './common.js';
 import type { AuthSuccessPayload, ErrorCode } from './errors.js';
 import type { GiftEventPayload, GiftTransferDTO } from './gift.js';
+import type { MailItemDTO, MailNewPayload } from './mail.js';
 import type {
   PvpOpponentDTO,
   PvpProfileDTO,
@@ -84,6 +85,11 @@ export interface ClientPayloadMap {
     weekRuleId?: string;
   };
   'tower.leaderboard': Record<string, never>;
+  'mail.list': Record<string, never>;
+  'mail.read': { mailId: string };
+  'mail.claim': { mailId: string };
+  'mail.claimAll': Record<string, never>;
+  'mail.delete': { mailId: string };
 }
 
 export type ClientMessageType = keyof ClientPayloadMap;
@@ -228,6 +234,39 @@ export interface ServerPayloadMap {
   'pvp.opponent.ok': { opponent: PvpOpponentDTO | null };
   'pvp.report.ok': PvpReportResultPayload;
   'tower.leaderboard.ok': TowerLeaderboardPayload;
+  'mail.list.ok': {
+    mails: MailItemDTO[];
+    unreadCount: number;
+  };
+  'mail.read.ok': {
+    mailId: string;
+    readAt: number;
+    unreadCount: number;
+  };
+  'mail.claim.ok': {
+    mailId: string;
+    claimedAt: number;
+    packs: Record<string, number>;
+    chests: number;
+    currentPack: string;
+    unreadCount: number;
+    rev: number;
+    updatedAt: number;
+  };
+  'mail.claimAll.ok': {
+    claimedIds: string[];
+    packs: Record<string, number>;
+    chests: number;
+    currentPack: string;
+    unreadCount: number;
+    rev: number;
+    updatedAt: number;
+  };
+  'mail.delete.ok': {
+    mailId: string;
+    unreadCount: number;
+  };
+  'mail.new': MailNewPayload;
   error: {
     code: ErrorCode;
     message: string;

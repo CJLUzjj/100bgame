@@ -21,6 +21,7 @@ import {
 import { createBinderController } from '../features/binder/binderController';
 import { createChestController } from '../features/chest/chestController';
 import { createGiftController } from '../features/gift/giftController';
+import { createMailController } from '../features/mail/mailController';
 import { createMarketController } from '../features/market/marketController';
 import { createTrophyController } from '../features/trophy/trophyController';
 import { detectLang, LANG, LANG_ICON, LANGS, setLang, setLangAsync, tr, trNode } from '../core/i18n';
@@ -2445,6 +2446,20 @@ export async function bootApp(
     applyServerTrophyUnlocks,
   });
 
+  const mail = createMailController({
+    dialog,
+    openDialog,
+    sfx: (name) => sfx(name),
+    showNotice: showRpcNotice,
+    onRewardsGranted: () => {
+      renderTray();
+      syncCurrentPack();
+      renderPile();
+      chest.renderChest();
+      counters();
+    },
+  });
+
   /* ---------- level bar & EXP animation ---------- */
   const levelRow = byId('levelRow');
   const levelBar = byId('levelBar');
@@ -3828,9 +3843,11 @@ export async function bootApp(
       tower.attachTransport(t);
     },
     attachGiftTransport: (t) => gift.attachTransport(t),
+    attachMailTransport: (t) => mail.attachTransport(t),
     onAuthStateChanged: () => {
       social.onAuthStateChanged();
       pvp.onAuthStateChanged();
+      mail.onAuthStateChanged();
     },
     showAnnouncement: (ann: AnnouncementDTO) => {
       const title = ann.title?.trim() || '系统公告';

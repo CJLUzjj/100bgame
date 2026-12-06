@@ -1,5 +1,12 @@
 import { handleLogin, handleLogout, handleRegister, handleResume } from './handlers/auth.js';
 import { handleGiftClaim, handleGiftList, handleGiftLookup, handleGiftSend } from './handlers/gift.js';
+import {
+  handleMailClaim,
+  handleMailClaimAll,
+  handleMailDelete,
+  handleMailList,
+  handleMailRead,
+} from './handlers/mail.js';
 import { handleMarketClaim, handleMarketRestock } from './handlers/market.js';
 import { handleChestOpen, handlePackOpen, handlePackPrepare, handlePackSelect } from './handlers/pack.js';
 import {
@@ -54,6 +61,11 @@ export function createRoutes(): RouteTable {
     'gift.lookup': { requireAuth: true, handler: handleGiftLookup },
     'gift.claim': { requireAuth: true, handler: handleGiftClaim },
     'gift.list': { requireAuth: true, handler: handleGiftList },
+    'mail.list': { requireAuth: true, handler: handleMailList },
+    'mail.read': { requireAuth: true, handler: handleMailRead },
+    'mail.claim': { requireAuth: true, handler: handleMailClaim },
+    'mail.claimAll': { requireAuth: true, handler: handleMailClaimAll },
+    'mail.delete': { requireAuth: true, handler: handleMailDelete },
     'social.list': { requireAuth: true, handler: handleSocialList },
     'social.recommend': { requireAuth: true, handler: handleSocialRecommend },
     'social.search': { requireAuth: true, handler: handleSocialSearch },

@@ -361,6 +361,7 @@ export function bootAuth(loader: GameLoaderController): void {
       readyBridge.attachSocialTransport(transports.social);
       readyBridge.attachPvpTransport(transports.pvp);
       readyBridge.attachGiftTransport(transports.gift);
+      readyBridge.attachMailTransport(transports.mail);
     }
     return readyBridge;
   }

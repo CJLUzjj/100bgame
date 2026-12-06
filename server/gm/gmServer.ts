@@ -1,6 +1,9 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { PACK_KINDS } from '../../shared/gen/packs.js';
+import type { MailAttachmentDTO } from '../../shared/protocol/index.js';
 import { createLogger } from '../logger.js';
+import type { MailStore } from '../mail/mailStore.js';
 import type { GmStore, LeaderboardScope } from './gmStore.js';
 
 const log = createLogger('gm-http');
@@ -17,6 +20,7 @@ const gmGlobal = globalThis as typeof globalThis & {
   __gmRequestHandler?: RequestHandler;
   __gmSessions?: Map<string, number>;
   __gmStore?: GmStore;
+  __mailStore?: MailStore;
 };
 
 export function getGmStore(): GmStore | undefined {
@@ -265,6 +269,57 @@ const GM_HTML = `<!doctype html>
       </div>
       <div id="rankMsg" class="msg"></div>
     </div>
+
+    <div class="card">
+      <h2>发送系统邮件（道具发放 / 全服邮件）</h2>
+      <form id="mailForm">
+        <div class="inline" style="margin-bottom:14px">
+          <div style="flex:1;min-width:180px">
+            <label for="mailScope">发送范围</label>
+            <select id="mailScope">
+              <option value="user">指定玩家（按 UID）</option>
+              <option value="global">全服邮件（所有玩家）</option>
+            </select>
+          </div>
+          <div style="flex:1;min-width:180px" id="mailUidWrap">
+            <label for="mailTargetUid">目标玩家 UID</label>
+            <input id="mailTargetUid" type="number" min="1" step="1" placeholder="例如 10001">
+          </div>
+          <div style="width:140px">
+            <label for="mailTtlDays">有效期（天，空=永久）</label>
+            <input id="mailTtlDays" type="number" min="1" max="365" value="30" placeholder="30">
+          </div>
+        </div>
+        <div class="inline" style="margin-bottom:14px">
+          <div style="flex:2;min-width:220px">
+            <label for="mailTitle">邮件标题</label>
+            <input id="mailTitle" type="text" maxlength="80" placeholder="例如：补偿礼包 / 活动奖励" required>
+          </div>
+          <div style="flex:1;min-width:140px">
+            <label for="mailSender">发件人名称</label>
+            <input id="mailSender" type="text" maxlength="32" value="GM" placeholder="GM">
+          </div>
+        </div>
+        <div class="row">
+          <label for="mailContent">邮件正文</label>
+          <textarea id="mailContent" maxlength="2000" placeholder="输入邮件正文内容…"></textarea>
+        </div>
+        <div class="row">
+          <label>附件道具</label>
+          <div class="inline" style="margin-bottom:8px">
+            <button id="addPackAttBtn" class="secondary" type="button">+ 添加卡包</button>
+            <button id="addChestAttBtn" class="secondary" type="button">+ 添加等级宝箱</button>
+          </div>
+          <div id="mailAttList" style="display:flex;flex-direction:column;gap:8px"></div>
+        </div>
+        <div class="inline">
+          <button type="submit">发送邮件</button>
+          <button id="mailRefreshBtn" class="secondary" type="button">刷新记录</button>
+        </div>
+        <div id="mailMsg" class="msg"></div>
+      </form>
+      <div id="mailRecentList" class="stat-box" style="margin-top:14px;font-size:12px">加载中…</div>
+    </div>
   </div>
 </div>
 
@@ -299,6 +354,67 @@ async function loadDashboard() {
   $('annTitle').value = ann.title || '';
   $('annContent').value = ann.content || '';
   $('annMeta').textContent = ann.updatedAt ? ('上次更新：' + new Date(ann.updatedAt).toLocaleString()) : '尚未配置';
+  await Promise.all([loadPackOptions(), loadRecentMails()]);
+}
+let packOptions = [];
+function escHtml(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+async function loadPackOptions() {
+  try {
+    const data = await api('/api/mail/pack-options');
+    packOptions = data.options || [];
+  } catch {
+    packOptions = [{ kind: 'base', label: '基础卡包 (base)' }];
+  }
+}
+function addMailAttRow(kind) {
+  const row = document.createElement('div');
+  row.className = 'inline';
+  row.dataset.attKind = kind;
+  row.style.cssText = 'background:#0f141c;padding:8px 10px;border-radius:8px;border:1px solid #2b3648';
+  if (kind === 'pack') {
+    const opts = packOptions.map((o) => '<option value="' + escHtml(o.kind) + '">' + escHtml(o.label) + '</option>').join('');
+    row.innerHTML =
+      '<span style="font-size:12px;color:#93a1b5;min-width:44px">卡包</span>' +
+      '<select data-field="packKind" style="flex:2;min-width:150px">' + opts + '</select>' +
+      '<input data-field="cardsPerPack" type="number" min="1" max="50" value="1" title="每包张数" style="width:76px" placeholder="张数">' +
+      '<span style="font-size:12px;color:#93a1b5">张/包 ×</span>' +
+      '<input data-field="count" type="number" min="1" max="99" value="1" title="发放包数" style="width:72px" placeholder="包数">' +
+      '<button type="button" class="danger" style="padding:6px 10px;font-size:12px" data-remove-att>删除</button>';
+  } else {
+    row.innerHTML =
+      '<span style="font-size:12px;color:#93a1b5;min-width:44px">宝箱</span>' +
+      '<span style="font-size:12px;color:#e6ebf2">等级宝箱 ×</span>' +
+      '<input data-field="count" type="number" min="1" max="99" value="1" title="发放数量" style="width:72px" placeholder="数量">' +
+      '<button type="button" class="danger" style="padding:6px 10px;font-size:12px" data-remove-att>删除</button>';
+  }
+  $('mailAttList').appendChild(row);
+}
+async function loadRecentMails() {
+  const box = $('mailRecentList');
+  try {
+    const data = await api('/api/mail/list');
+    const items = data.mails || [];
+    if (!items.length) {
+      box.innerHTML = '<div style="color:#93a1b5">暂无已发送的系统邮件</div>';
+      return;
+    }
+    box.innerHTML = items.map((m) => {
+      const scopeTag = m.scope === 'global'
+        ? '<span style="color:#d4af37;font-weight:700">[全服]</span>'
+        : '<span style="color:#6eb5ff;font-weight:700">[UID ' + m.targetUid + ']</span>';
+      const atts = (m.attachments || []).map((a) =>
+        a.kind === 'pack' ? (escHtml(a.label || a.packKey) + ' ×' + a.count) : ('等级宝箱 ×' + a.count)
+      ).join(', ');
+      return '<div style="padding:6px 0;border-bottom:1px solid #222c3d">' +
+        '<div>' + scopeTag + ' <b>' + escHtml(m.title) + '</b> <span style="color:#93a1b5">(' + new Date(m.createdAt).toLocaleString() + ')</span></div>' +
+        (atts ? '<div style="color:#38c172">附件：' + atts + '</div>' : '<div style="color:#93a1b5">无附件</div>') +
+        '</div>';
+    }).join('');
+  } catch (err) {
+    box.innerHTML = '<div style="color:#f06a6a">加载失败：' + escHtml(err.message || '') + '</div>';
+  }
 }
 async function boot() {
   try {
@@ -386,7 +502,66 @@ $('searchResults').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-pick-uid]');
   if (!btn) return;
   $('targetUid').value = btn.getAttribute('data-pick-uid');
+  $('mailTargetUid').value = btn.getAttribute('data-pick-uid');
   $('inspectBtn').click();
+});
+$('mailScope').addEventListener('change', () => {
+  const isGlobal = $('mailScope').value === 'global';
+  $('mailUidWrap').style.opacity = isGlobal ? '0.45' : '1';
+  $('mailTargetUid').disabled = isGlobal;
+});
+$('addPackAttBtn').addEventListener('click', () => addMailAttRow('pack'));
+$('addChestAttBtn').addEventListener('click', () => addMailAttRow('chest'));
+$('mailAttList').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-remove-att]');
+  if (btn) btn.parentElement.remove();
+});
+$('mailRefreshBtn').addEventListener('click', loadRecentMails);
+$('mailForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const scope = $('mailScope').value;
+  const targetUid = scope === 'user' ? Number($('mailTargetUid').value) : undefined;
+  if (scope === 'user' && (!Number.isSafeInteger(targetUid) || targetUid <= 0)) {
+    setMsg($('mailMsg'), '指定玩家邮件必须输入有效的正整数 UID', 'err');
+    return;
+  }
+  const attachments = [];
+  for (const row of $('mailAttList').children) {
+    if (row.dataset.attKind === 'pack') {
+      const packKind = row.querySelector('[data-field="packKind"]').value;
+      const cards = Math.max(1, Number(row.querySelector('[data-field="cardsPerPack"]').value) || 1);
+      const count = Math.max(1, Number(row.querySelector('[data-field="count"]').value) || 1);
+      attachments.push({ kind: 'pack', packKey: packKind + ':' + cards, count });
+    } else if (row.dataset.attKind === 'chest') {
+      const count = Math.max(1, Number(row.querySelector('[data-field="count"]').value) || 1);
+      attachments.push({ kind: 'chest', count });
+    }
+  }
+  const ttlRaw = $('mailTtlDays').value.trim();
+  const ttlDays = ttlRaw ? Number(ttlRaw) : null;
+  if (scope === 'global' && !confirm('确认要向全服玩家发送这封邮件吗？')) return;
+  setMsg($('mailMsg'), '发送中…');
+  try {
+    const res = await api('/api/mail/send', {
+      method: 'POST',
+      body: JSON.stringify({
+        scope,
+        targetUid,
+        title: $('mailTitle').value,
+        content: $('mailContent').value,
+        senderName: $('mailSender').value,
+        attachments,
+        ttlDays,
+      }),
+    });
+    setMsg($('mailMsg'), '邮件已发送 (ID: ' + res.mail.mailId + ')', 'ok');
+    $('mailTitle').value = '';
+    $('mailContent').value = '';
+    $('mailAttList').innerHTML = '';
+    await loadRecentMails();
+  } catch (err) {
+    setMsg($('mailMsg'), err.message || '发送失败', 'err');
+  }
 });
 $('inspectBtn').addEventListener('click', async () => {
   const uid = Number($('targetUid').value);
@@ -429,7 +604,7 @@ boot();
 </body>
 </html>`;
 
-function buildRequestHandler(gm: GmStore): RequestHandler {
+function buildRequestHandler(gm: GmStore, mails?: MailStore): RequestHandler {
   return async (req, res) => {
     const url = new URL(req.url ?? '/', `http://127.0.0.1:${GM_PORT}`);
     const pathname = url.pathname;
@@ -570,13 +745,93 @@ function buildRequestHandler(gm: GmStore): RequestHandler {
       return;
     }
 
+    if (req.method === 'GET' && pathname === '/api/mail/pack-options') {
+      const options = Object.entries(PACK_KINDS).map(([kind, def]) => ({
+        kind,
+        label: `${def.name} (${kind})`,
+      }));
+      sendJson(res, 200, { options });
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/mail/list') {
+      if (!mails) {
+        sendJson(res, 503, { error: '邮件服务未就绪' });
+        return;
+      }
+      const list = await mails.listRecentGmMails(30);
+      sendJson(res, 200, { mails: list });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/mail/send') {
+      if (!mails) {
+        sendJson(res, 503, { error: '邮件服务未就绪' });
+        return;
+      }
+      let body: Record<string, unknown>;
+      try {
+        body = await readJsonBody(req);
+      } catch {
+        sendJson(res, 400, { error: '请求格式错误' });
+        return;
+      }
+      const scope = body.scope === 'global' ? 'global' : body.scope === 'user' ? 'user' : null;
+      if (!scope) {
+        sendJson(res, 400, { error: '无效的发送范围' });
+        return;
+      }
+      const targetUid =
+        scope === 'user'
+          ? typeof body.targetUid === 'number'
+            ? body.targetUid
+            : Number(body.targetUid)
+          : undefined;
+      const title = typeof body.title === 'string' ? body.title : '';
+      const content = typeof body.content === 'string' ? body.content : '';
+      const senderName = typeof body.senderName === 'string' ? body.senderName : 'GM';
+      const ttlDays =
+        body.ttlDays === null || body.ttlDays === undefined
+          ? null
+          : typeof body.ttlDays === 'number'
+            ? body.ttlDays
+            : Number(body.ttlDays);
+      const rawAtts = Array.isArray(body.attachments) ? body.attachments : [];
+      const attachments: MailAttachmentDTO[] = [];
+      for (const item of rawAtts) {
+        if (!item || typeof item !== 'object') continue;
+        const r = item as Record<string, unknown>;
+        if (r.kind === 'pack' && typeof r.packKey === 'string') {
+          attachments.push({ kind: 'pack', packKey: r.packKey, count: Number(r.count) || 1 });
+        } else if (r.kind === 'chest') {
+          attachments.push({ kind: 'chest', count: Number(r.count) || 1 });
+        }
+      }
+      const result = await mails.sendMail({
+        scope,
+        targetUid,
+        title,
+        content,
+        senderName,
+        attachments,
+        ttlDays: ttlDays !== null && Number.isFinite(ttlDays) ? ttlDays : null,
+      });
+      if (!result.ok) {
+        sendJson(res, 400, { error: result.error });
+        return;
+      }
+      sendJson(res, 200, { ok: true, mail: result.mail });
+      return;
+    }
+
     sendJson(res, 404, { error: 'Not Found' });
   };
 }
 
-export function ensureGmHttpServer(gm: GmStore): void {
+export function ensureGmHttpServer(gm: GmStore, mails?: MailStore): void {
   gmGlobal.__gmStore = gm;
-  gmGlobal.__gmRequestHandler = buildRequestHandler(gm);
+  gmGlobal.__mailStore = mails;
+  gmGlobal.__gmRequestHandler = buildRequestHandler(gm, mails);
   if (gmGlobal.__gmHttpServer) return;
 
   const srv = createServer((req, res) => {
