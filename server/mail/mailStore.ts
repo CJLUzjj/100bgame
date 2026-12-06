@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { freshForgeState } from '../../shared/model/fresh.js';
 import { packCards, packKind, validPackKey } from '../../shared/gen/packs.js';
 import type { MailAttachmentDTO, MailItemDTO, MailScope } from '../../shared/protocol/index.js';
 import type { MailDoc, MongoDatabase } from '../db/mongo.js';
@@ -33,6 +34,7 @@ export type ClaimMailResult =
       claimedAt: number;
       packs: Record<string, number>;
       chests: number;
+      forgeMaterials: number;
       currentPack: string;
       unreadCount: number;
       rev: number;
@@ -57,6 +59,13 @@ export function sanitizeMailAttachments(raw: unknown): { ok: true; items: MailAt
   for (const entry of raw) {
     if (!isPlainObject(entry)) return { ok: false, error: '附件条目格式错误' };
     const count = typeof entry.count === 'number' ? Math.floor(entry.count) : Number(entry.count);
+    if (entry.kind === 'forge_materials') {
+      if (!Number.isSafeInteger(count) || count < 1 || count > 999999) {
+        return { ok: false, error: '淬火石数量必须为 1~999999 的整数' };
+      }
+      items.push({ kind: 'forge_materials', count });
+      continue;
+    }
     if (!Number.isSafeInteger(count) || count < 1 || count > 999) {
       return { ok: false, error: '道具数量必须为 1~999 的整数' };
     }
@@ -108,25 +117,34 @@ function isMailUnread(item: MailItemDTO): boolean {
 function grantAttachmentsToSave(
   save: Record<string, unknown>,
   attachments: MailAttachmentDTO[],
-): { packs: Record<string, number>; chests: number; currentPack: string } {
+): { packs: Record<string, number>; chests: number; forgeMaterials: number; currentPack: string } {
   const packsRaw = isPlainObject(save.packs) ? (save.packs as Record<string, number>) : {};
   save.packs = packsRaw;
   let chests = ensureChests(save);
+  const forgeObj = isPlainObject(save.forge) ? (save.forge as Record<string, unknown>) : (freshForgeState() as unknown as Record<string, unknown>);
+  save.forge = forgeObj;
+  let forgeMaterials =
+    typeof forgeObj.materials === 'number' && Number.isSafeInteger(forgeObj.materials) && forgeObj.materials >= 0
+      ? forgeObj.materials
+      : 0;
 
   for (const att of attachments) {
     if (att.kind === 'pack') {
       packsRaw[att.packKey] = (packsRaw[att.packKey] ?? 0) + att.count;
     } else if (att.kind === 'chest') {
       chests += att.count;
+    } else if (att.kind === 'forge_materials') {
+      forgeMaterials += att.count;
     }
   }
   save.chests = chests;
+  forgeObj.materials = forgeMaterials;
   const currentPack =
     typeof save.currentPack === 'string' && packsRaw[save.currentPack]
       ? save.currentPack
       : (Object.keys(packsRaw).find((k) => (packsRaw[k] ?? 0) > 0) ?? 'base:1');
   save.currentPack = currentPack;
-  return { packs: { ...packsRaw }, chests, currentPack };
+  return { packs: { ...packsRaw }, chests, forgeMaterials, currentPack };
 }
 
 export class MailStore {
@@ -296,7 +314,7 @@ export class MailStore {
       return { ok: false, code: 'MAIL_CLAIMED', message: '附件已被领取' };
     }
 
-    let granted!: { packs: Record<string, number>; chests: number; currentPack: string };
+    let granted!: { packs: Record<string, number>; chests: number; forgeMaterials: number; currentPack: string };
     player.mutateSave((save) => {
       granted = grantAttachmentsToSave(save, mail.attachments);
     });
@@ -310,6 +328,7 @@ export class MailStore {
       claimedAt: now,
       packs: granted.packs,
       chests: granted.chests,
+      forgeMaterials: granted.forgeMaterials,
       currentPack: granted.currentPack,
       unreadCount,
       rev: player.rev,
@@ -321,6 +340,7 @@ export class MailStore {
     claimedIds: string[];
     packs: Record<string, number>;
     chests: number;
+    forgeMaterials: number;
     currentPack: string;
     unreadCount: number;
     rev: number;
@@ -350,7 +370,7 @@ export class MailStore {
       }
     }
 
-    let granted!: { packs: Record<string, number>; chests: number; currentPack: string };
+    let granted!: { packs: Record<string, number>; chests: number; forgeMaterials: number; currentPack: string };
     if (allAtts.length > 0) {
       player.mutateSave((save) => {
         granted = grantAttachmentsToSave(save, allAtts);
@@ -359,9 +379,11 @@ export class MailStore {
     } else {
       const save = player.saveData ?? {};
       const packsRaw = isPlainObject(save.packs) ? (save.packs as Record<string, number>) : {};
+      const forgeObj = isPlainObject(save.forge) ? (save.forge as Record<string, unknown>) : null;
       granted = {
         packs: { ...packsRaw },
         chests: typeof save.chests === 'number' ? save.chests : 0,
+        forgeMaterials: forgeObj && typeof forgeObj.materials === 'number' ? forgeObj.materials : 0,
         currentPack: typeof save.currentPack === 'string' ? save.currentPack : 'base:1',
       };
     }
@@ -371,6 +393,7 @@ export class MailStore {
       claimedIds,
       packs: granted.packs,
       chests: granted.chests,
+      forgeMaterials: granted.forgeMaterials,
       currentPack: granted.currentPack,
       unreadCount,
       rev: player.rev,

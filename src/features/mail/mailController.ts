@@ -1,5 +1,6 @@
 import { packCards, packKind } from '../../../shared/gen/packs.js';
 import type { MailAttachmentDTO, MailItemDTO } from '../../../shared/protocol/index.js';
+import { ensureForgeState } from '../../core/forge';
 import { save } from '../../core/save';
 import { byId } from '../../render/art';
 import { escHtml } from '../../ui-kit/dom';
@@ -26,6 +27,9 @@ function formatAttachmentLabel(att: MailAttachmentDTO): string {
     const def = packKind(att.packKey);
     const cards = packCards(att.packKey);
     return `${att.label || def.name}（${cards}张）×${att.count}`;
+  }
+  if (att.kind === 'forge_materials') {
+    return `淬火石 ×${att.count}`;
   }
   return `等级宝箱 ×${att.count}`;
 }
@@ -161,9 +165,17 @@ export function createMailController(deps: MailControllerDeps): MailController {
     });
   }
 
-  function applyClaimResult(packs: Record<string, number>, chests: number, currentPack?: string): void {
+  function applyClaimResult(
+    packs: Record<string, number>,
+    chests: number,
+    currentPack?: string,
+    forgeMaterials?: number,
+  ): void {
     save.packs = { ...packs };
     save.chests = chests;
+    if (forgeMaterials !== undefined) {
+      ensureForgeState(save).materials = forgeMaterials;
+    }
     if (currentPack) save.currentPack = currentPack;
     onRewardsGranted();
   }
@@ -206,11 +218,11 @@ export function createMailController(deps: MailControllerDeps): MailController {
         item.readAt = item.readAt ?? res.claimedAt;
         item.claimedAt = res.claimedAt;
       }
-      applyClaimResult(res.packs, res.chests, res.currentPack);
+      applyClaimResult(res.packs, res.chests, res.currentPack, res.forgeMaterials);
       unreadCount = res.unreadCount;
       renderBadge();
       sfx('tick');
-      showNotice('附件已领取并放入卡包/宝箱');
+      showNotice('附件已领取并放入背包');
       if (dialog.open) renderDialog();
     } catch (err) {
       showNotice(err instanceof Error ? err.message : '领取失败');
@@ -230,7 +242,7 @@ export function createMailController(deps: MailControllerDeps): MailController {
           m.readAt = m.readAt ?? now;
         }
       }
-      applyClaimResult(res.packs, res.chests, res.currentPack);
+      applyClaimResult(res.packs, res.chests, res.currentPack, res.forgeMaterials);
       unreadCount = res.unreadCount;
       renderBadge();
       if (res.claimedIds.length > 0) {

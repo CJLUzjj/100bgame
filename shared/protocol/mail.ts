@@ -12,6 +12,10 @@ export type MailAttachmentDTO =
   | {
       kind: 'chest';
       count: number;
+    }
+  | {
+      kind: 'forge_materials';
+      count: number;
     };
 
 export type MailScope = 'user' | 'global';

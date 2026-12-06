@@ -256,6 +256,7 @@ export interface ServerPayloadMap {
     claimedAt: number;
     packs: Record<string, number>;
     chests: number;
+    forgeMaterials?: number;
     currentPack: string;
     unreadCount: number;
     rev: number;
@@ -265,6 +266,7 @@ export interface ServerPayloadMap {
     claimedIds: string[];
     packs: Record<string, number>;
     chests: number;
+    forgeMaterials?: number;
     currentPack: string;
     unreadCount: number;
     rev: number;

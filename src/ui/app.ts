@@ -2492,6 +2492,7 @@ export async function bootApp(
       renderPile();
       chest.renderChest();
       counters();
+      forge.renderIfVisible();
     },
     onBadgeChange: (count) => {
       mailUnreadCount = count;

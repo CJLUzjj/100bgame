@@ -309,6 +309,7 @@ const GM_HTML = `<!doctype html>
           <div class="inline" style="margin-bottom:8px">
             <button id="addPackAttBtn" class="secondary" type="button">+ 添加卡包</button>
             <button id="addChestAttBtn" class="secondary" type="button">+ 添加等级宝箱</button>
+            <button id="addForgeMatAttBtn" class="secondary" type="button">+ 添加淬火石</button>
           </div>
           <div id="mailAttList" style="display:flex;flex-direction:column;gap:8px"></div>
         </div>
@@ -382,6 +383,12 @@ function addMailAttRow(kind) {
       '<span style="font-size:12px;color:#93a1b5">张/包 ×</span>' +
       '<input data-field="count" type="number" min="1" max="99" value="1" title="发放包数" style="width:72px" placeholder="包数">' +
       '<button type="button" class="danger" style="padding:6px 10px;font-size:12px" data-remove-att>删除</button>';
+  } else if (kind === 'forge_materials') {
+    row.innerHTML =
+      '<span style="font-size:12px;color:#93a1b5;min-width:44px">材料</span>' +
+      '<span style="font-size:12px;color:#e6ebf2">淬火石 ×</span>' +
+      '<input data-field="count" type="number" min="1" max="999999" value="100" title="发放数量" style="width:96px" placeholder="数量">' +
+      '<button type="button" class="danger" style="padding:6px 10px;font-size:12px" data-remove-att>删除</button>';
   } else {
     row.innerHTML =
       '<span style="font-size:12px;color:#93a1b5;min-width:44px">宝箱</span>' +
@@ -405,7 +412,11 @@ async function loadRecentMails() {
         ? '<span style="color:#d4af37;font-weight:700">[全服]</span>'
         : '<span style="color:#6eb5ff;font-weight:700">[UID ' + m.targetUid + ']</span>';
       const atts = (m.attachments || []).map((a) =>
-        a.kind === 'pack' ? (escHtml(a.label || a.packKey) + ' ×' + a.count) : ('等级宝箱 ×' + a.count)
+        a.kind === 'pack'
+          ? (escHtml(a.label || a.packKey) + ' ×' + a.count)
+          : a.kind === 'forge_materials'
+            ? ('淬火石 ×' + a.count)
+            : ('等级宝箱 ×' + a.count)
       ).join(', ');
       return '<div style="padding:6px 0;border-bottom:1px solid #222c3d">' +
         '<div>' + scopeTag + ' <b>' + escHtml(m.title) + '</b> <span style="color:#93a1b5">(' + new Date(m.createdAt).toLocaleString() + ')</span></div>' +
@@ -512,6 +523,7 @@ $('mailScope').addEventListener('change', () => {
 });
 $('addPackAttBtn').addEventListener('click', () => addMailAttRow('pack'));
 $('addChestAttBtn').addEventListener('click', () => addMailAttRow('chest'));
+$('addForgeMatAttBtn').addEventListener('click', () => addMailAttRow('forge_materials'));
 $('mailAttList').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-remove-att]');
   if (btn) btn.parentElement.remove();
@@ -535,6 +547,9 @@ $('mailForm').addEventListener('submit', async (e) => {
     } else if (row.dataset.attKind === 'chest') {
       const count = Math.max(1, Number(row.querySelector('[data-field="count"]').value) || 1);
       attachments.push({ kind: 'chest', count });
+    } else if (row.dataset.attKind === 'forge_materials') {
+      const count = Math.max(1, Number(row.querySelector('[data-field="count"]').value) || 1);
+      attachments.push({ kind: 'forge_materials', count });
     }
   }
   const ttlRaw = $('mailTtlDays').value.trim();
@@ -805,6 +820,8 @@ function buildRequestHandler(gm: GmStore, mails?: MailStore): RequestHandler {
           attachments.push({ kind: 'pack', packKey: r.packKey, count: Number(r.count) || 1 });
         } else if (r.kind === 'chest') {
           attachments.push({ kind: 'chest', count: Number(r.count) || 1 });
+        } else if (r.kind === 'forge_materials') {
+          attachments.push({ kind: 'forge_materials', count: Number(r.count) || 1 });
         }
       }
       const result = await mails.sendMail({
