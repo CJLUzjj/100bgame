@@ -1918,13 +1918,22 @@ export async function bootApp(
     pvp.open();
   }
 
+  let socialUnreadCount = 0;
+  let mailUnreadCount = 0;
+  function syncDockMoreDot(): void {
+    dockMoreDot.hidden = socialUnreadCount + mailUnreadCount <= 0;
+  }
+
   const social = createSocialController({
     container: byId('socialView'),
     banner: byId<HTMLButtonElement>('broadcastBanner'),
     onBadgeChange(count) {
       socialBadge.hidden = count <= 0;
       socialBadge.textContent = count > 99 ? '99+' : String(count);
-      dockMoreDot.hidden = count <= 0;
+      socialUnreadCount = count;
+      socialBadge.hidden = count <= 0;
+      socialBadge.textContent = count > 99 ? '99+' : String(count);
+      syncDockMoreDot();
     },
     onPreviewCard(person, source, pastOwner) {
       if (source === 'broadcast') {
@@ -2458,6 +2467,11 @@ export async function bootApp(
       chest.renderChest();
       counters();
     },
+    onBadgeChange: (count) => {
+      mailUnreadCount = count;
+      syncDockMoreDot();
+    },
+    onOpen: () => setDockOpen(false),
   });
 
   /* ---------- level bar & EXP animation ---------- */

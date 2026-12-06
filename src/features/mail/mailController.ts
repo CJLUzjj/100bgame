@@ -11,6 +11,8 @@ export interface MailControllerDeps {
   sfx: (name: 'nav' | 'tick') => void;
   showNotice: (msg: string) => void;
   onRewardsGranted: () => void;
+  onBadgeChange?: (count: number) => void;
+  onOpen?: () => void;
 }
 
 export interface MailController {
@@ -55,6 +57,7 @@ export function createMailController(deps: MailControllerDeps): MailController {
       mailBadge.hidden = true;
       mailBadge.textContent = '';
     }
+    deps.onBadgeChange?.(unreadCount);
   }
 
   function recomputeUnread(): void {
@@ -271,6 +274,7 @@ export function createMailController(deps: MailControllerDeps): MailController {
   });
 
   mailButton.addEventListener('click', () => {
+    deps.onOpen?.();
     sfx('nav');
     void openMail();
   });
