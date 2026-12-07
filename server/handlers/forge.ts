@@ -1,4 +1,4 @@
-import { loadPerson } from '../../shared/gen/generator.js';
+import { loadPersonTier } from '../../shared/gen/generator.js';
 import {
   applyForgeConvert,
   applyForgeCraft,
@@ -6,10 +6,26 @@ import {
   applyForgeSpark,
   applyForgeStrike,
   FORGE_ITEM_BY_ID,
+  MAX_FORGE_CONVERT_COUNT,
 } from '../../shared/rules/forge.js';
 import type { ForgeItemId, SaveData } from '../../shared/types.js';
 import type { Handler } from '../router.js';
 import { isSafeKey, isString, requirePlayer } from './common.js';
+
+const MAX_FORGE_CONVERT_PAYLOAD_KEYS = 5000;
+const MAX_TIER_CACHE_SIZE = 50_000;
+const serverTierCache = new Map<string, number>();
+
+function getCachedPersonTier(key: string): number {
+  const hit = serverTierCache.get(key);
+  if (hit !== undefined) return hit;
+  const tier = loadPersonTier(key);
+  if (serverTierCache.size >= MAX_TIER_CACHE_SIZE) {
+    serverTierCache.clear();
+  }
+  serverTierCache.set(key, tier);
+  return tier;
+}
 
 function isValidForgeItemId(id: unknown): id is ForgeItemId {
   return typeof id === 'string' && Object.prototype.hasOwnProperty.call(FORGE_ITEM_BY_ID, id);
@@ -20,31 +36,37 @@ export const handleForgeConvert: Handler<'forge.convert'> = (_ctx, session, payl
   const player = requirePlayer(session, reqId);
   if (!player) return;
 
-  if (!Array.isArray(payload.keys) || payload.keys.length === 0 || payload.keys.length > 500) {
+  if (
+    !Array.isArray(payload.keys) ||
+    payload.keys.length === 0 ||
+    payload.keys.length > MAX_FORGE_CONVERT_PAYLOAD_KEYS
+  ) {
     session.sendError('INVALID_INPUT', 'invalid forge.convert keys', reqId);
     return;
   }
+  const seen = new Set<string>();
   const keys: string[] = [];
   for (const k of payload.keys) {
     if (!isString(k, 64) || !isSafeKey(k)) {
       session.sendError('INVALID_INPUT', 'invalid card key in forge.convert', reqId);
       return;
     }
-    keys.push(k);
+    if (!seen.has(k) && keys.length < MAX_FORGE_CONVERT_COUNT) {
+      seen.add(k);
+      keys.push(k);
+    }
   }
 
-  let res!: ReturnType<typeof applyForgeConvert>;
-  player.mutateSave((rawSave) => {
-    const save = rawSave as unknown as SaveData;
-    res = applyForgeConvert(save, keys, (k) => loadPerson(k).tier, {
-      allowForged: Boolean(payload.allowForged),
-    });
+  const save = player.ensureSaveData() as unknown as SaveData;
+  const res = applyForgeConvert(save, keys, getCachedPersonTier, {
+    allowForged: Boolean(payload.allowForged),
   });
 
   if (!res.ok) {
     session.sendError(res.code, res.message, reqId);
     return;
   }
+  player.mutateSave(() => {});
 
   session.send(
     'forge.convert.ok',
@@ -75,16 +97,14 @@ export const handleForgeCraft: Handler<'forge.craft'> = (_ctx, session, payload,
     return;
   }
 
-  let res!: ReturnType<typeof applyForgeCraft>;
-  player.mutateSave((rawSave) => {
-    const save = rawSave as unknown as SaveData;
-    res = applyForgeCraft(save, payload.itemId, count);
-  });
+  const save = player.ensureSaveData() as unknown as SaveData;
+  const res = applyForgeCraft(save, payload.itemId, count);
 
   if (!res.ok) {
     session.sendError(res.code, res.message, reqId);
     return;
   }
+  player.mutateSave(() => {});
 
   session.send(
     'forge.craft.ok',
@@ -110,20 +130,18 @@ export const handleForgeStrike: Handler<'forge.strike'> = (_ctx, session, payloa
     return;
   }
 
-  let res!: ReturnType<typeof applyForgeStrike>;
-  player.mutateSave((rawSave) => {
-    const save = rawSave as unknown as SaveData;
-    res = applyForgeStrike(save, payload.cardKey, {
-      lucky: Boolean(payload.lucky),
-      steady: Boolean(payload.steady),
-      protect: Boolean(payload.protect),
-    });
+  const save = player.ensureSaveData() as unknown as SaveData;
+  const res = applyForgeStrike(save, payload.cardKey, {
+    lucky: Boolean(payload.lucky),
+    steady: Boolean(payload.steady),
+    protect: Boolean(payload.protect),
   });
 
   if (!res.ok) {
     session.sendError(res.code, res.message, reqId);
     return;
   }
+  player.mutateSave(() => {});
 
   session.send(
     'forge.strike.ok',
@@ -155,16 +173,14 @@ export const handleForgeSpark: Handler<'forge.spark'> = (_ctx, session, payload,
     return;
   }
 
-  let res!: ReturnType<typeof applyForgeSpark>;
-  player.mutateSave((rawSave) => {
-    const save = rawSave as unknown as SaveData;
-    res = applyForgeSpark(save, payload.cardKey);
-  });
+  const save = player.ensureSaveData() as unknown as SaveData;
+  const res = applyForgeSpark(save, payload.cardKey);
 
   if (!res.ok) {
     session.sendError(res.code, res.message, reqId);
     return;
   }
+  player.mutateSave(() => {});
 
   session.send(
     'forge.spark.ok',
@@ -196,16 +212,14 @@ export const handleForgeInherit: Handler<'forge.inherit'> = (_ctx, session, payl
     return;
   }
 
-  let res!: ReturnType<typeof applyForgeInherit>;
-  player.mutateSave((rawSave) => {
-    const save = rawSave as unknown as SaveData;
-    res = applyForgeInherit(save, payload.sourceKey, payload.targetKey);
-  });
+  const save = player.ensureSaveData() as unknown as SaveData;
+  const res = applyForgeInherit(save, payload.sourceKey, payload.targetKey);
 
   if (!res.ok) {
     session.sendError(res.code, res.message, reqId);
     return;
   }
+  player.mutateSave(() => {});
 
   session.send(
     'forge.inherit.ok',

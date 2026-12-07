@@ -5,7 +5,9 @@ import {
   applyForgeInherit,
   applyForgeSpark,
   applyForgeStrike,
+  buildCardLockMap,
   ensureForgeState,
+  FORGE_CONVERT_BATCH_SIZE,
   FORGE_CONVERT_YIELD,
   FORGE_FRENZY_TARGET,
   FORGE_ITEM_DEFS,
@@ -123,6 +125,45 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
   let isHolding = false;
   let holdProgress = 0;
 
+  // Per-card static metadata cache (tier & base display name are deterministic per key)
+  interface CardMeta {
+    tier: number;
+    baseDisplayName: string;
+  }
+  const cardMetaCache = new Map<string, CardMeta>();
+  let cardMetaLang = '';
+
+  // Reuse painted #forgeRealCard DOM node & 672x352 canvas when card/level is unchanged
+  let cachedRealCardEl: HTMLElement | null = null;
+  let cachedRealCardSig = '';
+
+  // rAF-throttled 3D tilt hover state
+  let tiltRaf = 0;
+  let pendingTilt: { cardEl: HTMLElement; clientX: number; clientY: number } | null = null;
+
+  function getCardMeta(key: string): CardMeta {
+    const lang = document.documentElement.lang || '';
+    if (lang !== cardMetaLang) {
+      cardMetaCache.clear();
+      cardMetaLang = lang;
+    }
+    let meta = cardMetaCache.get(key);
+    if (!meta) {
+      const p = loadPerson(key);
+      meta = { tier: p.tier, baseDisplayName: deps.nameOf(p) };
+      cardMetaCache.set(key, meta);
+    }
+    return meta;
+  }
+
+  function getCardDisplayName(key: string): string {
+    return save.nameOverrides?.[key] || getCardMeta(key).baseDisplayName;
+  }
+
+  function buildLockMap(): Map<string, 'favorite' | 'pvp' | 'tower'> {
+    return buildCardLockMap(save);
+  }
+
   function isVisible(): boolean {
     return !deps.container.hidden;
   }
@@ -149,28 +190,82 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
     }
   }
 
+  function pickDefaultSelectedKey(owned: Set<string>): string {
+    if (save.keys.length === 0) return '';
+    const forge = ensureForgeState(save);
+
+    // 优先检查已强化卡片（通常数量极少，避免首次打开全量扫描）
+    let maxForgedLv = 0;
+    const topForged: string[] = [];
+    for (const [k, lv] of Object.entries(forge.levels)) {
+      if (!lv || lv <= 0 || !owned.has(k)) continue;
+      if (lv > maxForgedLv) {
+        maxForgedLv = lv;
+        topForged.length = 0;
+        topForged.push(k);
+      } else if (lv === maxForgedLv) {
+        topForged.push(k);
+      }
+    }
+    if (topForged.length === 1) return topForged[0]!;
+    if (topForged.length > 1) {
+      return topForged.sort((a, b) => {
+        const tierDiff = getCardMeta(b).tier - getCardMeta(a).tier;
+        return tierDiff !== 0 ? tierDiff : a.localeCompare(b);
+      })[0]!;
+    }
+
+    // 无已强化卡片时单趟 O(N) 查找最高稀有度且 key 最小的一张（避免 O(N log N) 全排序）
+    let bestKey = save.keys[0]!;
+    let bestTier = getCardMeta(bestKey).tier;
+    for (let i = 1; i < save.keys.length; i++) {
+      const k = save.keys[i]!;
+      const tier = getCardMeta(k).tier;
+      if (tier > bestTier || (tier === bestTier && k.localeCompare(bestKey) < 0)) {
+        bestKey = k;
+        bestTier = tier;
+      }
+    }
+    return bestKey;
+  }
+
   function sortedOwnedKeys(): string[] {
     const forge = ensureForgeState(save);
+    const levels = forge.levels;
     return save.keys.slice().sort((a, b) => {
-      const lvDiff = (forge.levels[b] ?? 0) - (forge.levels[a] ?? 0);
+      const lvDiff = (levels[b] ?? 0) - (levels[a] ?? 0);
       if (lvDiff !== 0) return lvDiff;
-      const pa = loadPerson(a);
-      const pb = loadPerson(b);
-      if (pb.tier !== pa.tier) return pb.tier - pa.tier;
+      const tierDiff = getCardMeta(b).tier - getCardMeta(a).tier;
+      if (tierDiff !== 0) return tierDiff;
       return a.localeCompare(b);
     });
   }
 
-  function ensureValidSelection(): void {
+  function calcConvertPreview(): { expectedGain: number; expectedRefund: number } {
+    let expectedGain = 0;
+    let expectedRefund = 0;
+    for (const k of convertSelected) {
+      const tier = getCardMeta(k).tier;
+      expectedGain += FORGE_CONVERT_YIELD[tier] ?? 10;
+      const kLv = getForgeLevel(save, k);
+      if (kLv > 0) expectedRefund += forgeCumulativeRefund(kLv);
+    }
+    return { expectedGain, expectedRefund };
+  }
+
+  function ensureValidSelection(lockMap?: Map<string, 'favorite' | 'pvp' | 'tower'>): void {
     const owned = new Set(save.keys);
     if (!selectedKey || !owned.has(selectedKey)) {
-      selectedKey = sortedOwnedKeys()[0] ?? '';
+      selectedKey = pickDefaultSelectedKey(owned);
       inheritDrawerOpen = false;
       inheritTargetKey = '';
     }
-    for (const k of Array.from(convertSelected)) {
-      if (!owned.has(k) || getCardLockReason(save, k)) {
-        convertSelected.delete(k);
+    if (convertSelected.size > 0) {
+      const locks = lockMap ?? buildLockMap();
+      for (const k of Array.from(convertSelected)) {
+        if (!owned.has(k) || locks.has(k)) {
+          convertSelected.delete(k);
+        }
       }
     }
     if (inheritTargetKey && (!owned.has(inheritTargetKey) || inheritTargetKey === selectedKey)) {
@@ -579,7 +674,7 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
     if (busy || convertSelected.size === 0) return;
     const keys = Array.from(convertSelected);
     const hasForged = keys.some((k) => getForgeLevel(save, k) > 0);
-    const hasUr = keys.some((k) => loadPerson(k).tier === 4);
+    const hasUr = keys.some((k) => getCardMeta(k).tier === 4);
 
     if (hasForged) {
       if (!window.confirm('选中的卡片包含已强化卡片，分解后将清除其等级并返还 50% 累计消耗淬火石，确认分解？')) {
@@ -594,37 +689,62 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
 
     busy = true;
     render();
+    let gained = 0;
+    let refund = 0;
+    let convertedCount = 0;
+    let convertErr: unknown = null;
     try {
-      let gained = 0;
-      let refund = 0;
       if (transport?.isOnline()) {
-        const res = await transport.forgeConvert(keys, hasForged);
-        const removed = new Set(res.removedKeys);
-        save.keys = save.keys.filter((k) => !removed.has(k));
-        save.forge = res.forge;
-        gained = res.gainedMaterials;
-        refund = res.refundMaterials;
+        const convertBtn = deps.container.querySelector<HTMLButtonElement>('[data-forge-action="convert"]');
+        for (let offset = 0; offset < keys.length; offset += FORGE_CONVERT_BATCH_SIZE) {
+          const chunk = keys.slice(offset, offset + FORGE_CONVERT_BATCH_SIZE);
+          if (convertBtn && keys.length > FORGE_CONVERT_BATCH_SIZE) {
+            convertBtn.textContent = `分解中 (${convertedCount}/${keys.length})...`;
+          }
+          const chunkHasForged = hasForged && chunk.some((k) => getForgeLevel(save, k) > 0);
+          const res = await transport.forgeConvert(chunk, chunkHasForged);
+          const removed = new Set(res.removedKeys);
+          save.keys = save.keys.filter((k) => !removed.has(k));
+          for (const k of removed) convertSelected.delete(k);
+          save.forge = res.forge;
+          gained += res.gainedMaterials;
+          refund += res.refundMaterials;
+          convertedCount += res.removedKeys.length;
+        }
       } else {
-        const res = applyForgeConvert(save, keys, (k) => loadPerson(k).tier, { allowForged: hasForged });
+        const res = applyForgeConvert(save, keys, (k) => getCardMeta(k).tier, { allowForged: hasForged });
         if (!res.ok) {
           setStatus(res.message, 'err');
           return;
         }
         gained = res.data.gainedMaterials;
         refund = res.data.refundMaterials;
+        convertedCount = res.data.removedKeys.length;
+        convertSelected.clear();
       }
-      convertSelected.clear();
-      deps.sfx('flip');
-      setStatus(
-        refund > 0
-          ? `分解成功！获得 ${gained} 淬火石（含已强化返还 +${refund}）`
-          : `分解成功！获得 +${gained} 淬火石`,
-        'ok',
-      );
-      syncAfterMutation();
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : '分解失败', 'err');
+      convertErr = err;
     } finally {
+      if (convertedCount > 0) {
+        deps.sfx('flip');
+        syncAfterMutation();
+      }
+      if (convertErr) {
+        const errMsg = convertErr instanceof Error ? convertErr.message : '分解失败';
+        setStatus(
+          convertedCount > 0
+            ? `已分解 ${convertedCount} 张（+${gained + refund} 淬火石），剩余部分失败：${errMsg}`
+            : errMsg,
+          'err',
+        );
+      } else if (convertedCount > 0) {
+        setStatus(
+          refund > 0
+            ? `分解成功！获得 ${gained} 淬火石（含已强化返还 +${refund}）`
+            : `分解成功！获得 +${gained} 淬火石`,
+          'ok',
+        );
+      }
       busy = false;
       render();
     }
@@ -732,13 +852,13 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
 
   function renderStrikeTab(): string {
     const forge = ensureForgeState(save);
-    const keys = sortedOwnedKeys();
-    if (!keys.length) {
+    const totalOwned = save.keys.length;
+    if (!totalOwned || !selectedKey) {
       return '<div class="forge-card"><p class="empty">背包中暂无可强化卡片，先去开包获取卡片吧。</p></div>';
     }
 
-    const person = loadCollectedPerson(selectedKey);
-    const rarity = RARITIES[person.tier] ?? RARITIES[0]!;
+    const tier = getCardMeta(selectedKey).tier;
+    const rarity = RARITIES[tier] ?? RARITIES[0]!;
     const lv = getForgeLevel(save, selectedKey);
     const cost = forgeStrikeCost(lv);
     const streak = forge.streaks[selectedKey] ?? 0;
@@ -800,7 +920,7 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
             <button type="button" class="forge-util-btn" data-forge-action="open-picker" ${busy ? 'disabled' : ''}>
               <span>换卡</span><small>▾</small>
             </button>
-            <button type="button" class="forge-util-btn" data-forge-action="open-inherit" ${busy || lv <= 0 || keys.length < 2 ? 'disabled' : ''}>
+            <button type="button" class="forge-util-btn" data-forge-action="open-inherit" ${busy || lv <= 0 || totalOwned < 2 ? 'disabled' : ''}>
               <span>⇄传承</span>${forge.items.inherit > 0 ? `<em>${forge.items.inherit}</em>` : ''}
             </button>
           </div>
@@ -870,19 +990,17 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
     `;
   }
 
-  function renderConvertTab(): string {
+  function renderConvertTab(lockMap: Map<string, 'favorite' | 'pvp' | 'tower'>): string {
     const forge = ensureForgeState(save);
-    const keys = save.keys.slice().reverse();
-    const filtered = convertTierFilter === null ? keys : keys.filter((k) => loadPerson(k).tier === convertTierFilter);
-
-    let expectedGain = 0;
-    let expectedRefund = 0;
-    for (const k of convertSelected) {
-      const p = loadPerson(k);
-      expectedGain += FORGE_CONVERT_YIELD[p.tier] ?? 10;
-      const kLv = getForgeLevel(save, k);
-      if (kLv > 0) expectedRefund += forgeCumulativeRefund(kLv);
+    const pageKeys: string[] = [];
+    for (let i = save.keys.length - 1; i >= 0 && pageKeys.length < 120; i--) {
+      const k = save.keys[i]!;
+      if (convertTierFilter === null || getCardMeta(k).tier === convertTierFilter) {
+        pageKeys.push(k);
+      }
     }
+
+    const { expectedGain, expectedRefund } = calcConvertPreview();
 
     const filterBtns = [
       { label: '全部', tier: null },
@@ -894,20 +1012,19 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
       )
       .join('');
 
-    const listHtml = filtered.length
-      ? filtered
-          .slice(0, 120)
+    const listHtml = pageKeys.length
+      ? pageKeys
           .map((k) => {
-            const p = loadCollectedPerson(k);
-            const r = RARITIES[p.tier] ?? RARITIES[0]!;
-            const lock = getCardLockReason(save, k);
+            const meta = getCardMeta(k);
+            const r = RARITIES[meta.tier] ?? RARITIES[0]!;
+            const lock = lockMap.get(k) ?? null;
             const kLv = getForgeLevel(save, k);
             const checked = convertSelected.has(k);
-            const yieldVal = FORGE_CONVERT_YIELD[p.tier] ?? 10;
+            const yieldVal = FORGE_CONVERT_YIELD[meta.tier] ?? 10;
             return `
               <button type="button" class="forge-convert-item${checked ? ' is-selected' : ''}${lock ? ' is-locked' : ''}" data-convert-pick="${esc(k)}" ${lock ? 'disabled' : ''}>
                 <span class="forge-rarity badge-${r.key}">${r.key}</span>
-                <span class="forge-convert-name">${esc(deps.nameOf(p))}${kLv > 0 ? ` <em>+${kLv}</em>` : ''}</span>
+                <span class="forge-convert-name">${esc(getCardDisplayName(k))}${kLv > 0 ? ` <em>+${kLv}</em>` : ''}</span>
                 <span class="forge-convert-right">${lock ? lockLabel(lock) : `+${yieldVal} 淬火石`}</span>
               </button>
             `;
@@ -965,18 +1082,33 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
   }
 
   function renderDrawers(): string {
-    const keys = sortedOwnedKeys();
+    if (!pickerOpen && !inheritDrawerOpen && !zoomOpen) {
+      return '';
+    }
+
+    if (zoomOpen && selectedKey) {
+      return `
+        <div class="forge-zoom-backdrop" data-forge-action="close-drawers">
+          <div class="forge-zoom-mount">
+            <article class="card" id="forgeZoomCard"></article>
+          </div>
+          <div class="forge-zoom-hint">轻点空白处返回强化工坊</div>
+        </div>
+      `;
+    }
+
     if (pickerOpen) {
+      const keys = sortedOwnedKeys();
       const itemsHtml = keys
         .slice(0, 150)
         .map((k) => {
-          const p = loadCollectedPerson(k);
-          const r = RARITIES[p.tier] ?? RARITIES[0]!;
+          const meta = getCardMeta(k);
+          const r = RARITIES[meta.tier] ?? RARITIES[0]!;
           const kLv = getForgeLevel(save, k);
           return `
             <button type="button" class="forge-picker-item${k === selectedKey ? ' is-active' : ''}" data-pick-card="${esc(k)}">
               <span class="forge-rarity badge-${r.key}">${r.key}</span>
-              <span class="forge-convert-name">${esc(deps.nameOf(p))}</span>
+              <span class="forge-convert-name">${esc(getCardDisplayName(k))}</span>
               <span class="forge-seal-mini ${sealTierClass(kLv)}">+${kLv}</span>
             </button>
           `;
@@ -997,22 +1129,21 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
 
     if (inheritDrawerOpen && selectedKey) {
       const forge = ensureForgeState(save);
-      const sourcePerson = loadCollectedPerson(selectedKey);
-      const sourceR = RARITIES[sourcePerson.tier] ?? RARITIES[0]!;
+      const keys = sortedOwnedKeys();
+      const sourceR = RARITIES[getCardMeta(selectedKey).tier] ?? RARITIES[0]!;
       const sourceLv = getForgeLevel(save, selectedKey);
-      const targetPerson = inheritTargetKey ? loadCollectedPerson(inheritTargetKey) : null;
-      const targetR = targetPerson ? (RARITIES[targetPerson.tier] ?? RARITIES[0]!) : null;
+      const targetR = inheritTargetKey ? (RARITIES[getCardMeta(inheritTargetKey).tier] ?? RARITIES[0]!) : null;
       const targetListHtml = keys
         .filter((k) => k !== selectedKey)
         .slice(0, 120)
         .map((k) => {
-          const p = loadCollectedPerson(k);
-          const r = RARITIES[p.tier] ?? RARITIES[0]!;
+          const meta = getCardMeta(k);
+          const r = RARITIES[meta.tier] ?? RARITIES[0]!;
           const kLv = getForgeLevel(save, k);
           return `
             <button type="button" class="forge-picker-item${k === inheritTargetKey ? ' is-active' : ''}" data-pick-inherit="${esc(k)}">
               <span class="forge-rarity badge-${r.key}">${r.key}</span>
-              <span class="forge-convert-name">${esc(deps.nameOf(p))}</span>
+              <span class="forge-convert-name">${esc(getCardDisplayName(k))}</span>
               <span class="forge-seal-mini ${sealTierClass(kLv)}">+${kLv}</span>
             </button>
           `;
@@ -1029,15 +1160,15 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
             <div class="forge-inherit-stage">
               <div class="forge-mini-card">
                 <span class="forge-rarity badge-${sourceR.key}">${sourceR.key}</span>
-                <strong>${esc(deps.nameOf(sourcePerson))}</strong>
+                <strong>${esc(getCardDisplayName(selectedKey))}</strong>
                 <span class="forge-seal-mini ${sealTierClass(sourceLv)}">+${sourceLv} → +0</span>
               </div>
               <span class="forge-inherit-arrow">━━▶</span>
-              <div class="forge-mini-card${targetPerson ? '' : ' is-empty'}">
+              <div class="forge-mini-card${inheritTargetKey ? '' : ' is-empty'}">
                 ${
-                  targetPerson && targetR
+                  inheritTargetKey && targetR
                     ? `<span class="forge-rarity badge-${targetR.key}">${targetR.key}</span>
-                       <strong>${esc(deps.nameOf(targetPerson))}</strong>
+                       <strong>${esc(getCardDisplayName(inheritTargetKey))}</strong>
                        <span class="forge-seal-mini ${sealTierClass(sourceLv)}">继承 +${sourceLv}</span>`
                     : '<span>从下方点选目标卡</span>'
                 }
@@ -1052,23 +1183,13 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
       `;
     }
 
-    if (zoomOpen && selectedKey) {
-      return `
-        <div class="forge-zoom-backdrop" data-forge-action="close-drawers">
-          <div class="forge-zoom-mount">
-            <article class="card" id="forgeZoomCard"></article>
-          </div>
-          <div class="forge-zoom-hint">轻点空白处返回强化工坊</div>
-        </div>
-      `;
-    }
-
     return '';
   }
 
   function render(): void {
     if (!isVisible()) return;
-    ensureValidSelection();
+    const lockMap = activeTab === 'convert' || convertSelected.size > 0 ? buildLockMap() : undefined;
+    ensureValidSelection(lockMap);
     const forge = ensureForgeState(save);
     const statusHtml = statusText
       ? `<div class="forge-status${statusKind ? ` is-${statusKind}` : ''}">${esc(statusText)}</div>`
@@ -1089,14 +1210,23 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
         </div>
 
         ${statusHtml}
-        ${activeTab === 'strike' ? renderStrikeTab() : renderConvertTab()}
+        ${activeTab === 'strike' ? renderStrikeTab() : renderConvertTab(lockMap ?? buildLockMap())}
         ${renderDrawers()}
       </div>
     `;
 
     const realCardEl = deps.container.querySelector<HTMLElement>('#forgeRealCard');
     if (realCardEl && selectedKey) {
-      deps.renderCard(realCardEl, loadCollectedPerson(selectedKey));
+      const lv = getForgeLevel(save, selectedKey);
+      const sig = `${selectedKey}|${lv}|${save.nameOverrides?.[selectedKey] ?? ''}|${save.cardWishes?.[selectedKey] ?? ''}|${document.documentElement.lang || ''}`;
+      if (cachedRealCardEl && cachedRealCardSig === sig) {
+        cachedRealCardEl.classList.remove('foil');
+        realCardEl.replaceWith(cachedRealCardEl);
+      } else {
+        deps.renderCard(realCardEl, loadCollectedPerson(selectedKey));
+        cachedRealCardEl = realCardEl;
+        cachedRealCardSig = sig;
+      }
     }
     const zoomCardEl = deps.container.querySelector<HTMLElement>('#forgeZoomCard');
     if (zoomCardEl && selectedKey) {
@@ -1109,17 +1239,27 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
   }
 
   deps.container.addEventListener('pointermove', (event) => {
+    if (rolling || isHolding) return;
     const cardEl = (event.target as Element | null)?.closest<HTMLElement>('.forge-tcg-card');
     if (!cardEl) return;
-    const rect = cardEl.getBoundingClientRect();
-    const rx = ((event.clientY - rect.top) / rect.height - 0.5) * -14;
-    const ry = ((event.clientX - rect.left) / rect.width - 0.5) * 14;
-    const mx = ((event.clientX - rect.left) / rect.width) * 100;
-    const my = ((event.clientY - rect.top) / rect.height) * 100;
-    cardEl.style.setProperty('--rx', `${rx.toFixed(2)}deg`);
-    cardEl.style.setProperty('--ry', `${ry.toFixed(2)}deg`);
-    cardEl.style.setProperty('--mx', `${mx.toFixed(1)}%`);
-    cardEl.style.setProperty('--my', `${my.toFixed(1)}%`);
+    pendingTilt = { cardEl, clientX: event.clientX, clientY: event.clientY };
+    if (tiltRaf) return;
+    tiltRaf = requestAnimationFrame(() => {
+      tiltRaf = 0;
+      const cur = pendingTilt;
+      pendingTilt = null;
+      if (!cur || !deps.container.contains(cur.cardEl)) return;
+      const rect = cur.cardEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const rx = ((cur.clientY - rect.top) / rect.height - 0.5) * -14;
+      const ry = ((cur.clientX - rect.left) / rect.width - 0.5) * 14;
+      const mx = ((cur.clientX - rect.left) / rect.width) * 100;
+      const my = ((cur.clientY - rect.top) / rect.height) * 100;
+      cur.cardEl.style.setProperty('--rx', `${rx.toFixed(2)}deg`);
+      cur.cardEl.style.setProperty('--ry', `${ry.toFixed(2)}deg`);
+      cur.cardEl.style.setProperty('--mx', `${mx.toFixed(1)}%`);
+      cur.cardEl.style.setProperty('--my', `${my.toFixed(1)}%`);
+    });
   });
 
   deps.container.addEventListener(
@@ -1127,6 +1267,7 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
     (event) => {
       const cardEl = (event.target as Element | null)?.closest<HTMLElement>('.forge-tcg-card');
       if (!cardEl) return;
+      if (pendingTilt?.cardEl === cardEl) pendingTilt = null;
       cardEl.style.setProperty('--rx', '0deg');
       cardEl.style.setProperty('--ry', '0deg');
     },
@@ -1161,6 +1302,22 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
       render();
     }
   });
+
+  function updateConvertSelectionDom(): void {
+    const { expectedGain, expectedRefund } = calcConvertPreview();
+    const clearBtn = deps.container.querySelector<HTMLButtonElement>('[data-forge-action="clear-pick"]');
+    if (clearBtn) {
+      clearBtn.disabled = convertSelected.size === 0;
+      clearBtn.textContent = `清空 (${convertSelected.size})`;
+    }
+    const convertBtn = deps.container.querySelector<HTMLButtonElement>('[data-forge-action="convert"]');
+    if (convertBtn) {
+      convertBtn.disabled = busy || convertSelected.size === 0;
+      convertBtn.textContent = busy
+        ? '分解中...'
+        : `确认分解（预计获得 +${expectedGain + expectedRefund} 淬火石）`;
+    }
+  }
 
   deps.container.addEventListener('click', (event) => {
     const target = event.target as Element | null;
@@ -1244,10 +1401,15 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
     if (pickBtn) {
       const key = pickBtn.dataset.convertPick!;
       if (getCardLockReason(save, key)) return;
-      if (convertSelected.has(key)) convertSelected.delete(key);
-      else convertSelected.add(key);
+      if (convertSelected.has(key)) {
+        convertSelected.delete(key);
+        pickBtn.classList.remove('is-selected');
+      } else {
+        convertSelected.add(key);
+        pickBtn.classList.add('is-selected');
+      }
       deps.sfx('tick');
-      render();
+      updateConvertSelectionDom();
       return;
     }
 
@@ -1297,17 +1459,25 @@ export function createForgeController(deps: ForgeControllerDeps): ForgeControlle
     } else if (action === 'confirm-inherit') {
       void doInherit();
     } else if (action === 'pick-nr') {
+      const lockMap = buildLockMap();
       for (const k of save.keys) {
-        if (getCardLockReason(save, k)) continue;
+        if (lockMap.has(k)) continue;
         if (getForgeLevel(save, k) > 0) continue;
-        if (loadPerson(k).tier <= 1) convertSelected.add(k);
+        if (getCardMeta(k).tier <= 1) convertSelected.add(k);
       }
       deps.sfx('tick');
-      render();
+      for (const btn of deps.container.querySelectorAll<HTMLButtonElement>('[data-convert-pick]')) {
+        const key = btn.dataset.convertPick;
+        if (key && convertSelected.has(key)) btn.classList.add('is-selected');
+      }
+      updateConvertSelectionDom();
     } else if (action === 'clear-pick') {
       convertSelected.clear();
       deps.sfx('tick');
-      render();
+      for (const btn of deps.container.querySelectorAll<HTMLButtonElement>('[data-convert-pick].is-selected')) {
+        btn.classList.remove('is-selected');
+      }
+      updateConvertSelectionDom();
     } else if (action === 'convert') {
       void doConvert();
     }

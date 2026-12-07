@@ -1937,7 +1937,7 @@ export async function bootApp(
     renderCard: renderCardInto,
     onSaveChanged: () => {
       counters();
-      renderBinder();
+      if (screen === 'bag' || screen === 'binder') renderBinder();
     },
   });
 

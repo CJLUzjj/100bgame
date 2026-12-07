@@ -6,6 +6,10 @@ export const FORGE_FRENZY_TARGET = 10;
 export const FORGE_FRENZY_CHARGES = 5;
 export const FORGE_SPARK_AMOUNT = 4;
 export const FORGE_ATTR_BONUS_PER_LEVEL = 0.02;
+/** 单次 forge.convert 请求服务端最多处理的卡片数 */
+export const MAX_FORGE_CONVERT_COUNT = 500;
+/** 前端批量转化时单批发送的卡片数（控制单次 RPC 耗时，避免超时） */
+export const FORGE_CONVERT_BATCH_SIZE = 200;
 
 /** 卡片分解为「淬火石」的稀有度产出表（N/R/SR/SSR/UR -> tier 0..4） */
 export const FORGE_CONVERT_YIELD: readonly number[] = [10, 30, 100, 350, 1200];
@@ -189,6 +193,32 @@ export function getCardLockReason(save: SaveData, cardKey: string): CardLockReas
   return null;
 }
 
+export function buildCardLockMap(save: SaveData): Map<string, CardLockReason> {
+  const map = new Map<string, CardLockReason>();
+  const roster = save.tower?.activeRun?.roster;
+  if (Array.isArray(roster)) {
+    for (const u of roster) {
+      if (!u.isTemp && u.card?.key) map.set(u.card.key, 'tower');
+    }
+  }
+  if (Array.isArray(save.pvp?.attackLineup)) {
+    for (const s of save.pvp.attackLineup) {
+      if (s?.key) map.set(s.key, 'pvp');
+    }
+  }
+  if (Array.isArray(save.pvp?.defenseLineup)) {
+    for (const s of save.pvp.defenseLineup) {
+      if (s?.key) map.set(s.key, 'pvp');
+    }
+  }
+  if (Array.isArray(save.favorites)) {
+    for (const k of save.favorites) {
+      map.set(k, 'favorite');
+    }
+  }
+  return map;
+}
+
 export type ForgeActionResult<T> =
   | { ok: true; data: T }
   | { ok: false; code: 'NOT_FOUND' | 'INVALID_INPUT' | 'INSUFFICIENT_FUNDS' | 'CARD_LOCKED'; message: string };
@@ -211,6 +241,7 @@ export function applyForgeConvert(
     return { ok: false, code: 'INVALID_INPUT', message: 'no cards selected' };
   }
   const owned = new Set(save.keys);
+  const lockMap = buildCardLockMap(save);
   const forge = ensureForgeState(save);
   let gainedMaterials = 0;
   let refundMaterials = 0;
@@ -219,7 +250,7 @@ export function applyForgeConvert(
     if (!owned.has(key)) {
       return { ok: false, code: 'NOT_FOUND', message: `card not owned: ${key}` };
     }
-    const lock = getCardLockReason(save, key);
+    const lock = lockMap.get(key) ?? null;
     if (lock) {
       return { ok: false, code: 'CARD_LOCKED', message: `card is locked (${lock}): ${key}` };
     }

@@ -1918,6 +1918,40 @@ export function loadPerson(key: string): PersonSnapshot {
   return snapshot(identity, clamp(age, 0, identity.maxAge));
 }
 
+/** 轻量计算卡牌稀有度等级（跳过愿望、籍贯、朝代与完整快照对象构建，与 loadPerson(key).tier 完全一致） */
+export function loadPersonTier(key: string): number {
+  const [id, rawAge] = key.split(':').map(Number) as [number, number];
+  if (SPECIAL_PEOPLE[id]) return 4;
+  const identity = identityOf(id);
+  const age = clamp(rawAge, 0, identity.maxAge);
+  const { birth, month, profile, life } = identity;
+  const year = birth + Math.floor((month + age) / 12);
+  const historical = identity.historical;
+  const datedRole =
+    id === CHIANG_ID
+      ? CHIANG_ROLES.findLast(([since]) => year >= since)?.[1]
+      : historical?.qid === 'Q9738'
+        ? WU_ZETIAN_ROLES.findLast(([since]) => year >= since)?.[1]
+        : null;
+  const role =
+    datedRole ??
+    (historical && age >= 216
+      ? historical.title
+      : historical && age >= 168
+        ? '青少年'
+        : professionFor(profile, year, age, randomFor(id, 0xc3194a51)));
+  const aptitude = historical ? null : aptitudeFor(identity);
+  const tags = historical ? historical.tags : abilities(identity, age, year);
+  let career = professionContext(identity, year, age, role);
+  const talent = historical ? null : careerTalent(tags, year, age);
+  if (talent && !talent.fits.test(career.role) && randomFor(id, 0x2c1f6b3d)() < 0.4) {
+    career = { ...career, role: talent.job };
+  }
+  const attributes = attributesFor(identity, age, year, career, tags, aptitude);
+  const x = attributes.targetX ?? cardX(attributes, tags, life, !!historical);
+  return tierForX(x);
+}
+
 export const BIRTH_GROUPS = [
   '东非', '西亚', '南亚', '中国', '东亚其他', '欧洲', '北非', '美洲', '东南亚', '大洋洲', '西非',
 ];

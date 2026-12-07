@@ -14,6 +14,7 @@ import {
 } from '../src/core/save.ts';
 import {
   MAX_CHEST_OPEN_COUNT,
+  MAX_FORGE_CONVERT_COUNT,
   MAX_PACK_OPEN_COUNT,
   pityWeights,
   urPityWeights,
@@ -35,8 +36,10 @@ import {
   restockMarketOnServer,
   SHELF_INTERVAL as SERVER_SHELF_INTERVAL,
 } from '../server/game/authority.ts';
+import { handleForgeConvert } from '../server/handlers/forge.ts';
 import { handleChestOpen, handlePackOpen } from '../server/handlers/pack.ts';
-import { personKey, snapshot, identityOf } from '../shared/gen/generator.js';
+import { HISTORICAL_ROWS } from '../shared/gen/historicalBase.js';
+import { identityOf, loadPerson, loadPersonTier, personKey, snapshot } from '../shared/gen/generator.js';
 import { LEVEL_REFERENCE } from '../shared/gen/packs.js';
 
 test('前后端常量与初始存档结构对齐', () => {
@@ -207,4 +210,72 @@ test('pack.open / chest.open 处理器接收超过单次上限的数量时自动
   assert.equal(errors.length, 2);
   assert.equal(errors[0]?.code, 'INVALID_INPUT');
   assert.equal(errors[1]?.code, 'INVALID_INPUT');
+});
+
+test('loadPersonTier 与 loadPerson().tier 在普通卡、历史卡与特殊卡上完全一致', () => {
+  const sampleIds = [
+    101,
+    500_000,
+    12_345_678,
+    88_888_888_888,
+    1635859085,
+    4469487301,
+    HISTORICAL_ROWS[0]![0],
+    HISTORICAL_ROWS[10]![0],
+    HISTORICAL_ROWS[50]![0],
+  ];
+  for (const id of sampleIds) {
+    const ident = identityOf(id);
+    const key = personKey(snapshot(ident, Math.min(280, ident.maxAge)));
+    assert.equal(loadPersonTier(key), loadPerson(key).tier, `tier mismatch for ${key}`);
+  }
+});
+
+test('forge.convert 超过 500 张时安全截断不报错，且失败时不递增 rev', () => {
+  const save = createFreshServerSave();
+  const keys: string[] = [];
+  for (let i = 1; i <= MAX_FORGE_CONVERT_COUNT + 40; i++) {
+    keys.push(personKey(snapshot(identityOf(i * 100_000), 240)));
+  }
+  save.keys = keys.slice();
+  save.favorites = [keys[keys.length - 1]!];
+
+  const sent: Array<{ type: string; payload: Record<string, unknown> }> = [];
+  const errors: Array<{ code: string; message: string }> = [];
+  const player = {
+    uid: 10002,
+    name: 'forge-tester',
+    rev: 10,
+    updatedAt: Date.now(),
+    ensureSaveData() {
+      return save;
+    },
+    mutateSave(fn: (s: Record<string, unknown>) => void) {
+      fn(save);
+      this.rev += 1;
+      this.updatedAt = Date.now();
+    },
+  };
+  const session = {
+    player,
+    send(type: string, payload: Record<string, unknown>) {
+      sent.push({ type, payload });
+    },
+    sendError(code: string, message: string) {
+      errors.push({ code, message });
+    },
+  };
+
+  // 发送 540 张（包含最后一张锁定卡，但截断到前 500 张均未锁定）应成功截断处理 500 张
+  handleForgeConvert({} as never, session as never, { keys }, 'f1');
+  assert.equal(errors.length, 0);
+  assert.equal(sent.at(-1)?.type, 'forge.convert.ok');
+  assert.equal((sent.at(-1)?.payload.removedKeys as unknown[]).length, MAX_FORGE_CONVERT_COUNT);
+  assert.equal((save.keys as string[]).length, 40);
+  assert.equal(player.rev, 11);
+
+  // 尝试分解被收藏锁定的卡片：应返回 CARD_LOCKED 且不递增 player.rev
+  handleForgeConvert({} as never, session as never, { keys: [keys[keys.length - 1]!] }, 'f2');
+  assert.equal(errors.at(-1)?.code, 'CARD_LOCKED');
+  assert.equal(player.rev, 11);
 });
