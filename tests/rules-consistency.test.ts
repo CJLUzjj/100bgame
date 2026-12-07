@@ -12,7 +12,12 @@ import {
   parseSaveData,
   SHELF_INTERVAL,
 } from '../src/core/save.ts';
-import { pityWeights, urPityWeights } from '../shared/rules/index.ts';
+import {
+  MAX_CHEST_OPEN_COUNT,
+  MAX_PACK_OPEN_COUNT,
+  pityWeights,
+  urPityWeights,
+} from '../shared/rules/index.ts';
 import {
   BASE_CD as SERVER_BASE_CD,
   BASE_GIFT as SERVER_BASE_GIFT,
@@ -22,12 +27,15 @@ import {
   computeCardCost,
   createFreshServerSave,
   MARKET_FREE as SERVER_MARKET_FREE,
+  MAX_CHEST_OPEN_COUNT as SERVER_MAX_CHEST_OPEN_COUNT,
+  MAX_PACK_OPEN_COUNT as SERVER_MAX_PACK_OPEN_COUNT,
   openChestsOnServer,
   openPackOnServer,
   preparePackOnServer,
   restockMarketOnServer,
   SHELF_INTERVAL as SERVER_SHELF_INTERVAL,
 } from '../server/game/authority.ts';
+import { handleChestOpen, handlePackOpen } from '../server/handlers/pack.ts';
 import { personKey, snapshot, identityOf } from '../shared/gen/generator.js';
 import { LEVEL_REFERENCE } from '../shared/gen/packs.js';
 
@@ -123,4 +131,80 @@ test('PvP simulateBattle 服务端/客户端同种子重放完全确定性', () 
   assert.equal(r1.events.length, r2.events.length);
   const delta = calcRatingDelta(1000, 1000, r1.winner === 'A' ? 'win' : r1.winner === 'B' ? 'loss' : 'draw');
   assert.ok(Number.isInteger(delta));
+});
+
+test('连开 100+ 基础卡包与 200+ 等级宝箱在服务端按上限安全截断且不报错', () => {
+  assert.equal(MAX_PACK_OPEN_COUNT, SERVER_MAX_PACK_OPEN_COUNT);
+  assert.equal(MAX_CHEST_OPEN_COUNT, SERVER_MAX_CHEST_OPEN_COUNT);
+
+  const save = createFreshServerSave();
+  (save.packs as Record<string, number>)['base:1'] = MAX_PACK_OPEN_COUNT + 45;
+
+  const packRes = openPackOnServer(save, 'base:1', MAX_PACK_OPEN_COUNT + 45);
+  assert.equal(packRes.ok, true);
+  if (!packRes.ok) return;
+  assert.equal(packRes.openedCards.length, MAX_PACK_OPEN_COUNT);
+  assert.equal(packRes.remainingPackCount, 45);
+  assert.equal((save.packs as Record<string, number>)['base:1'], 45);
+
+  save.chests = MAX_CHEST_OPEN_COUNT + 60;
+  const chestRes = openChestsOnServer(save, MAX_CHEST_OPEN_COUNT + 60);
+  assert.equal(chestRes.ok, true);
+  if (!chestRes.ok) return;
+  assert.equal(chestRes.openedPacks.length, MAX_CHEST_OPEN_COUNT);
+  assert.equal(chestRes.chests, 60);
+
+  save.chests = MAX_CHEST_OPEN_COUNT + 25;
+  const chestDefaultRes = openChestsOnServer(save);
+  assert.equal(chestDefaultRes.ok, true);
+  if (!chestDefaultRes.ok) return;
+  assert.equal(chestDefaultRes.openedPacks.length, MAX_CHEST_OPEN_COUNT);
+  assert.equal(chestDefaultRes.chests, 25);
+});
+
+test('pack.open / chest.open 处理器接收超过单次上限的数量时自动截断，非法参数仍报错', () => {
+  const save = createFreshServerSave();
+  (save.packs as Record<string, number>)['base:1'] = MAX_PACK_OPEN_COUNT + 12;
+
+  const sent: Array<{ type: string; payload: Record<string, unknown> }> = [];
+  const errors: Array<{ code: string; message: string }> = [];
+  const player = {
+    uid: 10001,
+    name: 'tester',
+    rev: 1,
+    updatedAt: Date.now(),
+    mutateSave(fn: (s: Record<string, unknown>) => void) {
+      fn(save);
+      this.rev += 1;
+      this.updatedAt = Date.now();
+    },
+  };
+  const session = {
+    player,
+    send(type: string, payload: Record<string, unknown>) {
+      sent.push({ type, payload });
+    },
+    sendError(code: string, message: string) {
+      errors.push({ code, message });
+    },
+  };
+
+  handlePackOpen({} as never, session as never, { packKey: 'base:1', count: MAX_PACK_OPEN_COUNT + 12 }, 'r1');
+  assert.equal(errors.length, 0);
+  assert.equal(sent.at(-1)?.type, 'pack.open.ok');
+  assert.equal((sent.at(-1)?.payload.openedCards as unknown[]).length, MAX_PACK_OPEN_COUNT);
+  assert.equal(sent.at(-1)?.payload.remainingPackCount, 12);
+
+  save.chests = MAX_CHEST_OPEN_COUNT + 34;
+  handleChestOpen({} as never, session as never, { count: MAX_CHEST_OPEN_COUNT + 34 }, 'r2');
+  assert.equal(errors.length, 0);
+  assert.equal(sent.at(-1)?.type, 'chest.open.ok');
+  assert.equal((sent.at(-1)?.payload.openedPacks as unknown[]).length, MAX_CHEST_OPEN_COUNT);
+  assert.equal(sent.at(-1)?.payload.chests, 34);
+
+  handlePackOpen({} as never, session as never, { packKey: 'base:1', count: 0 }, 'r3');
+  handleChestOpen({} as never, session as never, { count: -1 }, 'r4');
+  assert.equal(errors.length, 2);
+  assert.equal(errors[0]?.code, 'INVALID_INPUT');
+  assert.equal(errors[1]?.code, 'INVALID_INPUT');
 });

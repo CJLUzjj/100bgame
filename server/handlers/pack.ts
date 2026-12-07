@@ -1,4 +1,6 @@
 import {
+  MAX_CHEST_OPEN_COUNT,
+  MAX_PACK_OPEN_COUNT,
   openChestsOnServer,
   openPackOnServer,
   preparePackOnServer,
@@ -51,7 +53,7 @@ export const handlePackOpen: Handler<'pack.open'> = (ctx, session, payload, reqI
   }
   if (
     payload.count !== undefined &&
-    (typeof payload.count !== 'number' || !Number.isSafeInteger(payload.count) || payload.count < 1 || payload.count > 100)
+    (typeof payload.count !== 'number' || !Number.isSafeInteger(payload.count) || payload.count < 1)
   ) {
     session.sendError('INVALID_INPUT', 'invalid count', reqId);
     return;
@@ -61,9 +63,10 @@ export const handlePackOpen: Handler<'pack.open'> = (ctx, session, payload, reqI
     return;
   }
 
+  const count = payload.count === undefined ? 1 : Math.min(payload.count, MAX_PACK_OPEN_COUNT);
   let res!: ReturnType<typeof openPackOnServer>;
   player.mutateSave((save) => {
-    res = openPackOnServer(save, payload.packKey, payload.count ?? 1, payload.name);
+    res = openPackOnServer(save, payload.packKey, count, payload.name);
   });
   if (!res.ok) {
     session.sendError('INVALID_INPUT', res.message, reqId);
@@ -156,15 +159,16 @@ export const handleChestOpen: Handler<'chest.open'> = (_ctx, session, payload, r
   if (!player) return;
   if (
     payload.count !== undefined &&
-    (typeof payload.count !== 'number' || !Number.isSafeInteger(payload.count) || payload.count < 1 || payload.count > 200)
+    (typeof payload.count !== 'number' || !Number.isSafeInteger(payload.count) || payload.count < 1)
   ) {
     session.sendError('INVALID_INPUT', 'invalid chest count', reqId);
     return;
   }
 
+  const count = payload.count === undefined ? undefined : Math.min(payload.count, MAX_CHEST_OPEN_COUNT);
   let res!: ReturnType<typeof openChestsOnServer>;
   player.mutateSave((save) => {
-    res = openChestsOnServer(save, payload.count);
+    res = openChestsOnServer(save, count);
   });
   if (!res.ok) {
     session.sendError('INVALID_INPUT', res.message, reqId);

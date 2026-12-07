@@ -35,6 +35,7 @@ import {
   packKind,
 } from '../../shared/gen/packs.js';
 import { calendar, clamp, number, randomFor, TOTAL } from '../../shared/gen/rng.js';
+import { MAX_PACK_OPEN_COUNT } from '../../shared/rules/constants.js';
 import {
   applyLevel,
   commitSave,
@@ -994,7 +995,7 @@ export async function bootApp(
     if (ownedCount <= 0) return;
     const count =
       openAllPending && isBasePack(packKey) && ownedCount > 1
-        ? Math.min(ownedCount, Math.max(1, shownCount(packKey)))
+        ? Math.min(ownedCount, Math.max(1, shownCount(packKey)), MAX_PACK_OPEN_COUNT)
         : 1;
     const nameArg = namePackKind() ? pastName : undefined;
     const promise = authorityTransport!.openPack(packKey, count, nameArg);
@@ -1136,7 +1137,7 @@ export async function bootApp(
     const ownedCount = save.packs[packKey] ?? 0;
     const packsToOpen =
       openAll && isBasePack(packKey) && ownedCount > 1
-        ? Math.min(ownedCount, Math.max(1, shownCount(packKey)))
+        ? Math.min(ownedCount, Math.max(1, shownCount(packKey)), MAX_PACK_OPEN_COUNT)
         : 1;
 
     let person: PersonSnapshot;
@@ -2319,7 +2320,8 @@ export async function bootApp(
     const canOpenAll = isBasePack(key) && total > 1;
     openAllButton.hidden = !canOpenAll;
     if (canOpenAll) {
-      const text = `全部开启 ×${total}`;
+      const batch = Math.min(total, MAX_PACK_OPEN_COUNT);
+      const text = total > MAX_PACK_OPEN_COUNT ? `批量开启 ×${batch}` : `全部开启 ×${total}`;
       if (openAllButton.textContent !== text) openAllButton.textContent = text;
     }
   }

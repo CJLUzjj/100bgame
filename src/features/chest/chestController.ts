@@ -1,5 +1,6 @@
 import { RARITIES } from '../../../shared/gen/generator.js';
 import { clamp } from '../../../shared/gen/rng.js';
+import { MAX_CHEST_OPEN_COUNT } from '../../../shared/rules/constants.js';
 import { save, SHELF_TIER, shelfOf } from '../../core/save';
 import { GameClientError } from '../../net/gameClient';
 import { byId, motion, TAU } from '../../render/art';
@@ -79,6 +80,7 @@ export interface ChestController {
 
 const CHEST_T = 1700;
 const CHEST_GAP = 500;
+const MAX_CHEST_FLIGHTS = 12;
 const lerpBox = (a: SwapBox, b: SwapBox, e: number): SwapBox => ({
   x: a.x + (b.x - a.x) * e,
   y: a.y + (b.y - a.y) * e,
@@ -90,6 +92,17 @@ const chestEase = (x: number) =>
 const chestOut = (x: number) => 1 - Math.pow(1 - x, 3);
 const chestTier = (key: string): number =>
   key === 'base:1' ? 0 : (SHELF_TIER[shelfOf(key)] ?? 0);
+
+/** 批量开启大量宝箱时，只挑出最高稀有的若干包播放飞包动画，其余直接落账 */
+function selectChestVisualPacks(openedPacks: string[]): string[] {
+  if (openedPacks.length <= MAX_CHEST_FLIGHTS) return openedPacks;
+  return openedPacks
+    .map((key, idx) => ({ key, idx, tier: chestTier(key) }))
+    .sort((a, b) => b.tier - a.tier || a.idx - b.idx)
+    .slice(0, MAX_CHEST_FLIGHTS)
+    .sort((a, b) => a.tier - b.tier || a.idx - b.idx)
+    .map((item) => item.key);
+}
 
 export function createChestController(deps: ChestControllerDeps): ChestController {
   const { stage, tray, dialog, levelDialog } = deps;
@@ -108,6 +121,7 @@ export function createChestController(deps: ChestControllerDeps): ChestControlle
     queue: { key: string; earliest: number }[];
     timer: ReturnType<typeof setTimeout> | 0;
     nextAt: number;
+    gap: number;
   } = {
     layer: null,
     flights: [],
@@ -115,6 +129,7 @@ export function createChestController(deps: ChestControllerDeps): ChestControlle
     queue: [],
     timer: 0,
     nextAt: 0,
+    gap: CHEST_GAP,
   };
 
   const chestShown = (): number =>
@@ -327,6 +342,7 @@ export function createChestController(deps: ChestControllerDeps): ChestControlle
   function chestIdle(): void {
     if (chestFx.flights.length || chestFx.queue.length || chestFx.timer) return;
     chestFx.nextAt = 0;
+    chestFx.gap = CHEST_GAP;
     chestUnlaunched = 0;
     if (deps.isBusy()) {
       setChestLock(false);
@@ -598,7 +614,7 @@ export function createChestController(deps: ChestControllerDeps): ChestControlle
       cancelChestFlights();
       return;
     }
-    chestFx.nextAt = performance.now() + CHEST_GAP;
+    chestFx.nextAt = performance.now() + chestFx.gap;
     chestSchedule();
     chestIdle();
   }
@@ -610,6 +626,7 @@ export function createChestController(deps: ChestControllerDeps): ChestControlle
     if (chestFx.timer) clearTimeout(chestFx.timer);
     chestFx.timer = 0;
     chestFx.nextAt = 0;
+    chestFx.gap = CHEST_GAP;
     for (const f of chestFx.flights) chestReleaseFlight(f);
     chestFx.flights.length = 0;
     chestFx.queue.length = 0;
@@ -642,28 +659,59 @@ export function createChestController(deps: ChestControllerDeps): ChestControlle
     if (!transport?.isOnline()) return;
     setChestLock(true);
     levelChest.classList.add('is-loading');
+
+    const allOpenedPacks: string[] = [];
+    let remainingToOpen = count;
+    let openErr: unknown = null;
     try {
-      const res = await transport.openChests(count);
-      levelChest.classList.remove('is-loading');
-      const requestedAt = performance.now();
-      chestUnlaunched = res.openedPacks.length;
-      save.chests = res.chests;
-      save.packs = { ...res.packs };
-      save.currentPack = res.currentPack;
-      for (const key of res.openedPacks) {
-        chestIncoming[key] = (chestIncoming[key] ?? 0) + 1;
-        chestFx.queue.push({ key, earliest: requestedAt });
+      while (remainingToOpen > 0) {
+        const batch = Math.min(remainingToOpen, MAX_CHEST_OPEN_COUNT);
+        const res = await transport.openChests(batch);
+        save.chests = res.chests;
+        save.packs = { ...res.packs };
+        save.currentPack = res.currentPack;
+        if (res.openedPacks.length > 0) {
+          allOpenedPacks.push(...res.openedPacks);
+        }
+        remainingToOpen -= res.openedPacks.length;
+        if (res.openedPacks.length === 0 || res.chests <= 0) break;
       }
-      renderChest();
-      if (pack3d.packKey !== save.currentPack || !save.packs[save.currentPack]) deps.syncCurrentPack();
-      else deps.renderPile();
-      chestSchedule();
     } catch (err) {
-      levelChest.classList.remove('is-loading');
+      openErr = err;
+    }
+
+    levelChest.classList.remove('is-loading');
+    if (allOpenedPacks.length === 0) {
       setChestLock(false);
       renderChest();
-      deps.showRpcNotice(err instanceof GameClientError ? err.message : '开启宝箱失败，请重试');
+      if (openErr) {
+        deps.showRpcNotice(openErr instanceof GameClientError ? openErr.message : '开启宝箱失败，请重试');
+      }
+      return;
     }
+
+    if (openErr) {
+      deps.showRpcNotice(openErr instanceof GameClientError ? openErr.message : '部分宝箱开启失败，请重试');
+    }
+
+    const requestedAt = performance.now();
+    const visualPacks = selectChestVisualPacks(allOpenedPacks);
+    chestFx.gap =
+      visualPacks.length > 5
+        ? Math.max(120, Math.round(2000 / visualPacks.length))
+        : CHEST_GAP;
+    chestUnlaunched = visualPacks.length;
+    for (const key of visualPacks) {
+      chestIncoming[key] = (chestIncoming[key] ?? 0) + 1;
+      chestFx.queue.push({ key, earliest: requestedAt });
+    }
+    renderChest();
+    if (visualPacks.length < allOpenedPacks.length) {
+      deps.renderTray();
+    }
+    if (pack3d.packKey !== save.currentPack || !save.packs[save.currentPack]) deps.syncCurrentPack();
+    else deps.renderPile();
+    chestSchedule();
   }
 
   levelChest.addEventListener('click', () => {

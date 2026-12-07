@@ -42,6 +42,8 @@ import {
   FAMOUS_BY_NAME,
   goldNeed,
   MARKET_FREE,
+  MAX_CHEST_OPEN_COUNT,
+  MAX_PACK_OPEN_COUNT,
   nameProfiles,
   pastLifeForName,
   pityWeights as pityWeightsRule,
@@ -77,6 +79,8 @@ export {
   computeCardCost,
   computeLineupTotalCost,
   MARKET_FREE,
+  MAX_CHEST_OPEN_COUNT,
+  MAX_PACK_OPEN_COUNT,
   SHELF_INTERVAL,
 };
 
@@ -264,17 +268,21 @@ function filterAges(f: PackFilter, identity: Identity, many: boolean): number[] 
     : [Math.floor(Math.random() * (identity.maxAge + 1))];
 }
 
-function getRecentNamesSet(keys: string[]): Set<string> {
+function getRecentNamesList(keys: string[]): string[] {
   const recent = keys.slice(-99);
-  const out = new Set<string>();
+  const out: string[] = [];
   for (const k of recent) {
     try {
-      out.add(loadPerson(k).name);
+      out.push(loadPerson(k).name);
     } catch {
       /* ignore */
     }
   }
   return out;
+}
+
+function getRecentNamesSet(keys: string[]): Set<string> {
+  return new Set(getRecentNamesList(keys));
 }
 
 function drawFilteredForSave(
@@ -330,6 +338,7 @@ function drawFromPackForSave(
   lv: number,
   ownedOverride?: Set<string>,
   wishHistoryOverride?: number[],
+  recentNamesOverride?: Set<string>,
 ): { person: PersonSnapshot; queue: string[] } {
   const kind = packKind(packKey);
   if (kind.famous) return { person: drawFamousPack(kind), queue: drama.queue.slice() };
@@ -347,7 +356,7 @@ function drawFromPackForSave(
       queue: drama.queue.slice(),
     };
   }
-  const recentNames = getRecentNamesSet(keys);
+  const recentNames = recentNamesOverride ?? getRecentNamesSet(keys);
   const draws = typeof save.draws === 'number' ? save.draws : 0;
   if (!draws && !keys.length) {
     for (let i = 0; i < 12; i++) {
@@ -414,13 +423,32 @@ function collectCardInSave(
   who: PersonSnapshot,
   queue: string[],
   defaultWishId?: number,
-): { key: string; wishDelta: number | null } {
+  ownedSet?: Set<string>,
+  codexSet?: Set<string>,
+): { key: string; wishDelta: number | null; addedToKeys: boolean } {
   const key = personKey(who);
-  const codex = ensureCodex(save);
+  const codex = codexSet ? (save.codex as string[]) : ensureCodex(save);
   const keys = ensureArray<string>(save, 'keys');
+  let addedToKeys = false;
   if (validKey(key)) {
-    if (!keys.includes(key)) keys.push(key);
-    if (!codex.includes(key)) codex.push(key);
+    if (ownedSet) {
+      if (!ownedSet.has(key)) {
+        ownedSet.add(key);
+        keys.push(key);
+        addedToKeys = true;
+      }
+    } else if (!keys.includes(key)) {
+      keys.push(key);
+      addedToKeys = true;
+    }
+    if (codexSet) {
+      if (!codexSet.has(key)) {
+        codexSet.add(key);
+        codex.push(key);
+      }
+    } else if (!codex.includes(key)) {
+      codex.push(key);
+    }
   }
   const wishHistory = ensureArray<number>(save, 'wishHistory');
   save.wishHistory = rememberWish(wishHistory, who.wishId);
@@ -435,7 +463,7 @@ function collectCardInSave(
     wishDelta = null;
   }
   save.drama = advanceDrama(ensureDrama(save), who, queue);
-  return { key, wishDelta };
+  return { key, wishDelta, addedToKeys };
 }
 
 function advancePityProgress(
@@ -653,7 +681,9 @@ export function openPackOnServer(
     return { ok: false, message: 'no packs remaining' };
   }
   const isBase = packKey === 'base:1';
-  const count = isBase ? Math.max(1, Math.min(ownedCount, Math.floor(requestedCount || 1))) : 1;
+  const count = isBase
+    ? Math.max(1, Math.min(ownedCount, MAX_PACK_OPEN_COUNT, Math.floor(requestedCount || 1)))
+    : 1;
 
   // 确保有一份与 packKey 匹配的 pending（如果前端跳过 prepare 直接开包也能兜底生成）
   let pending = isPlainObject(save.pending) ? (save.pending as unknown as PendingPackDTO) : null;
@@ -675,13 +705,31 @@ export function openPackOnServer(
   const openedCards: OpenedCardDTO[] = [];
   const allOpenedPeople: PersonSnapshot[] = [];
 
+  const keysArr = ensureArray<string>(save, 'keys');
+  const codexArr = ensureCodex(save);
+  const ownedSet = new Set(keysArr);
+  const codexSet = new Set(codexArr);
+  const recentNameQueue = getRecentNamesList(keysArr);
+  let recentNamesSet = new Set(recentNameQueue);
   const wishHistoryArr = ensureArray<number>(save, 'wishHistory');
   const wishHistorySet = new Set(wishHistoryArr);
 
   const collectOne = (who: PersonSnapshot, queue: string[], defaultWishId?: number) => {
     const curHistory = ensureArray<number>(save, 'wishHistory');
     const evicted = curHistory.length >= RECENT_WISH_LIMIT ? curHistory[0] : undefined;
-    const { key, wishDelta } = collectCardInSave(save, who, queue, defaultWishId);
+    const { key, wishDelta, addedToKeys } = collectCardInSave(
+      save,
+      who,
+      queue,
+      defaultWishId,
+      ownedSet,
+      codexSet,
+    );
+    if (addedToKeys) {
+      recentNameQueue.push(who.name);
+      if (recentNameQueue.length > 99) recentNameQueue.shift();
+      recentNamesSet = new Set(recentNameQueue);
+    }
     const nextWish = who.wishId || 0;
     wishHistorySet.add(nextWish);
     const afterHistory = ensureArray<number>(save, 'wishHistory');
@@ -721,7 +769,15 @@ export function openPackOnServer(
     }
   } else if (prefix !== 'past' && prefix !== 'namesake') {
     for (let n = 1; n < totalPerPack; n++) {
-      const next = drawFromPackForSave(save, packKey, ensureDrama(save), pityProgress.lv);
+      const next = drawFromPackForSave(
+        save,
+        packKey,
+        ensureDrama(save),
+        pityProgress.lv,
+        ownedSet,
+        ensureArray<number>(save, 'wishHistory'),
+        recentNamesSet,
+      );
       const who = availableWish(next.person, wishHistorySet);
       collectOne(who, next.queue, next.person.wishId);
       firstPackPeople.push(who);
@@ -735,7 +791,15 @@ export function openPackOnServer(
     save.draws = (typeof save.draws === 'number' ? save.draws : 0) + 1;
     const packPeople: PersonSnapshot[] = [];
     for (let n = 0; n < totalPerPack; n++) {
-      const next = drawFromPackForSave(save, packKey, ensureDrama(save), pityProgress.lv);
+      const next = drawFromPackForSave(
+        save,
+        packKey,
+        ensureDrama(save),
+        pityProgress.lv,
+        ownedSet,
+        ensureArray<number>(save, 'wishHistory'),
+        recentNamesSet,
+      );
       const who = availableWish(next.person, wishHistorySet);
       collectOne(who, next.queue, next.person.wishId);
       packPeople.push(who);
@@ -813,10 +877,11 @@ export function openChestsOnServer(
   if (available <= 0) {
     return { ok: false, message: 'no chests available' };
   }
+  const maxCount = Math.min(available, MAX_CHEST_OPEN_COUNT);
   const count =
     requestedCount !== undefined && Number.isSafeInteger(requestedCount) && requestedCount > 0
-      ? Math.min(available, requestedCount)
-      : available;
+      ? Math.min(maxCount, requestedCount)
+      : maxCount;
 
   const packs = ensureMap<number>(save, 'packs');
   const openedPacks: string[] = [];

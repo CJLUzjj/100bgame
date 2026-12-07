@@ -7,6 +7,10 @@ export const BASE_GIFT_N = 5;
 export const BASE_CD = 5 * 60 * 1000;
 export const MARKET_FREE = 'goldFamous:1';
 export const SHELF_INTERVAL = 15 * 60 * 1000;
+/** 单次 pack.open 最多连续开启的基础卡包数 */
+export const MAX_PACK_OPEN_COUNT = 100;
+/** 单次 chest.open 最多开启的等级宝箱数 */
+export const MAX_CHEST_OPEN_COUNT = 200;
 
 export const SHELF_WEIGHTS: [number, ShelfCategory][] = [
   [30, 'normal'],
